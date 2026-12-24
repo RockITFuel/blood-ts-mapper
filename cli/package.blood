@@ -1,0 +1,7 @@
+/// The program the TypeScript content mapper runs: `contract` over standard input and output.
+Package {
+    name: "contract_cli"
+    version: "0.1.0"
+    entry: "contract_cli.main"
+    deps: [Dep { name: "contract" }]
+}

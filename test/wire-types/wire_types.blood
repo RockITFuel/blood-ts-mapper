@@ -1,0 +1,103 @@
+/// Every form a contract may hold. The TypeScript tests send each one to the server and back.
+namespace wire_types
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct Numbers {
+    pub a_u8: u8,
+    pub a_u16: u16,
+    pub a_u32: u32,
+    pub a_u64: u64,
+    pub a_i8: i8,
+    pub a_i16: i16,
+    pub a_i32: i32,
+    pub a_i64: i64,
+    pub a_f64: f64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Containers {
+    pub text: str,
+    pub flag: bool,
+    pub option: Option<str>,
+    pub list: Vec<u64>,
+    pub list_of_options: Vec<Option<u64>>,
+    pub option_of_list: Option<Vec<u64>>,
+    pub list_of_lists: Vec<Vec<u8>>,
+    pub empty: Empty,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct Empty {}
+
+/// Names that mean something in JavaScript, and names a TypeScript key cannot hold bare.
+@derive(std.Json, Eq, Show)
+pub struct Names {
+    pub constructor: str,
+    pub __proto__: str,
+    pub default: str,
+    pub delete: str,
+    pub r#type: str,
+    @std.Json(rename: "héé x-y") pub renamed: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Tree { pub value: u8, pub children: Vec<Tree> }
+
+/// Without a tag, a variant with data is wrapped in its name.
+@derive(std.Json, Eq, Show)
+pub enum Untagged {
+    Unit
+    Data { n: u8, note: Option<str> }
+    Hollow {}
+    @std.Json(rename: "other name") Renamed { n: u8 }
+    r#type
+}
+
+/// Blood refuses a tag or a rename on an enum that contains itself directly.
+@derive(std.Json, Eq, Show)
+pub enum Expression { Zero, Leaf { n: u8 }, Sum { items: Vec<Expression> } }
+
+@derive(std.Json, Eq, Show)
+@std.Json(tag: "kind")
+pub enum Tagged {
+    Unit
+    @std.Json(rename: "other name") Data { n: u8, group: Group }
+    Hollow {}
+}
+
+/// Contains itself through the variants of `Tagged`.
+@derive(std.Json, Eq, Show)
+pub struct Group { pub members: Vec<Tagged> }
+
+/// An enum may stand in a path or a query when nothing renames it for JSON.
+@derive(std.Json, http.ParamValue, Copy, Eq, Show)
+pub enum Sort { Ascending, Descending, r#type }
+
+@derive(std.Json, http.ParamValue, Eq, Show)
+@std.Json(transparent)
+pub struct Label { pub value: str }
+
+@derive(std.Json, http.ParamValue, Copy, Eq, Show)
+@std.Json(transparent)
+pub struct Count { pub value: u64 }
+
+/// What a call with parameters received.
+@derive(std.Json, Eq, Show)
+pub struct Received {
+    pub text: str,
+    pub label: Label,
+    pub count: Count,
+    pub sort: Sort,
+    pub flag: bool,
+    pub numbers: Numbers,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ReceivedQuery {
+    pub option: Option<str>,
+    pub option_sort: Option<Sort>,
+    pub labels: Vec<Label>,
+    pub sorts: Vec<Sort>,
+    pub bytes: Vec<u8>,
+    pub r#type: Option<u64>,
+}

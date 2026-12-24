@@ -1,0 +1,47 @@
+namespace wire_types
+
+/// One line per endpoint, as `@derive(http.Api)` itself understands the service.
+priv fn contract_lines(endpoints: Vec<http.EndpointContract>) -> str {
+    let out = ""
+    for e in endpoints {
+        out.push("${e.operation}|${e.method.name()}|${e.path}|${e.status}|${e.response_type}|${std.text.join(e.errors, ",")}\n")
+    }
+    out
+}
+
+/// Prints the contract with the argument `contract`; else serves on a free loopback port and prints it.
+priv fn run(endpoints: Vec<http.EndpointContract>) needs { http.App, std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    if std.os.args().contains("contract") {
+        std.sys.Stdio.write_out(contract_lines(endpoints))?
+        return
+    }
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let port = std.sys.Net.local_port(listener)?
+    std.sys.Stdio.write_out("listening on $port\n")?
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+}
+
+/// The first argument names the service to run; without one it is `WireTypesApi`.
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.contains("NoPrefixApi") {
+            provide { paths.NoPrefixApi.Fixed, paths.NoPrefixApi.App } { run(paths.NoPrefixApi.contract().endpoints)? }
+        } else if args.contains("SlashPrefixApi") {
+            provide { paths.SlashPrefixApi.Fixed, paths.SlashPrefixApi.App } { run(paths.SlashPrefixApi.contract().endpoints)? }
+        } else if args.contains("PlainPrefixApi") {
+            provide { paths.PlainPrefixApi.Fixed, paths.PlainPrefixApi.App } { run(paths.PlainPrefixApi.contract().endpoints)? }
+        } else if args.contains("TrailingSlashApi") {
+            provide { paths.TrailingSlashApi.Fixed, paths.TrailingSlashApi.App } { run(paths.TrailingSlashApi.contract().endpoints)? }
+        } else if args.contains("TwoSlashesApi") {
+            provide { paths.TwoSlashesApi.Fixed, paths.TwoSlashesApi.App } { run(paths.TwoSlashesApi.contract().endpoints)? }
+        } else if args.contains("SiblingsApi") {
+            provide { siblings.SiblingsApi.Fixed, siblings.SiblingsApi.App } { run(siblings.SiblingsApi.contract().endpoints)? }
+        } else {
+            provide { WireTypesApi.Echo, WireTypesApi.App } { run(WireTypesApi.contract().endpoints)? }
+        }
+    }
+}

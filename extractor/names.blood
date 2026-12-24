@@ -1,0 +1,49 @@
+/// Which declaration a name means. It follows the compiler: the name inside the namespace where it
+/// is written, then the name as written from the root. Parent namespaces are not searched, there
+/// are no imports, and only then come the names of the standard library (`Option`, `Vec`).
+namespace contract
+
+@derive(Copy, Eq, Show)
+pub enum Found { Missing, One { index: u64 }, Ambiguous }
+
+pub fn full_name(namespace_name: str, name: str) -> str {
+    if namespace_name.is_empty() { name.clone() } else { "$namespace_name.$name" }
+}
+
+priv fn add_name(mut names: Map<str, Vec<u64>>, key: str, index: u64) {
+    let holders = names.lookup(key) ?? []
+    if !holders.contains(index) { holders.push(index) }
+    names.insert(key.clone(), holders)
+}
+
+/// The declarations by full name. `struct x.Row` in `a` is `x.Row` or, next to a type `x`, `a.x.Row`;
+/// it stands under both, so a name that could mean either is ambiguous instead of guessed.
+pub fn index_names(declarations: Vec<Declaration>) -> Map<str, Vec<u64>> {
+    let names: Map<str, Vec<u64>> = Map.new()
+    for i in 0..declarations.len() {
+        let d = declarations[i]
+        add_name(mut names, full_name(d.namespace_name, d.name), i)
+        if d.name.contains(".") { add_name(mut names, d.name, i) }
+    }
+    names
+}
+
+/// The declaration `name` means inside `namespace_name`. A name under `std` is never the package's.
+pub fn find_name(names: Map<str, Vec<u64>>, namespace_name: str, name: str) -> Found {
+    if name.starts_with("std.") { return .Missing }
+    let holders = names.lookup(full_name(namespace_name, name)) ?? names.lookup(name) ?? return .Missing
+    if holders.len() == 1 { .One { index: holders[0] } } else { .Ambiguous }
+}
+
+/// Names the virtual module cannot declare: TypeScript keeps them, or the module itself uses them.
+pub fn is_reserved_name(name: str) -> bool {
+    match name {
+        "any" | "unknown" | "never" | "void" | "undefined" | "null" | "string" | "number" | "bigint" | "boolean" | "symbol" | "object" => true
+        "class" | "const" | "default" | "delete" | "enum" | "export" | "extends" | "false" | "function" | "import" | "in" | "instanceof" | "new" => true
+        "return" | "super" | "switch" | "this" | "throw" | "true" | "try" | "typeof" | "var" | "while" | "with" | "yield" | "await" | "let" | "static" => true
+        "break" | "case" | "catch" | "continue" | "debugger" | "do" | "else" | "finally" | "for" | "if" | "implements" | "interface" | "package" | "private" | "protected" | "public" => true
+        "infer" | "keyof" | "readonly" | "unique" | "arguments" | "eval" => true
+        "ReadonlyArray" | "Readonly" | "Record" | "TransportError" => true
+        _ => false
+    }
+}

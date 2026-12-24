@@ -1,0 +1,106 @@
+/// Declarations as they are written, before their meaning is checked.
+namespace contract
+
+@derive(Copy, Eq, Show)
+pub enum ValueKind { Flag, Text, Number, Other }
+
+/// `key: value` or a bare `key` in an attribute. `value` is the text a string literal stands for, and
+/// any other expression as it is written.
+@derive(Eq, Show)
+pub struct AttrArg {
+    pub key: str,
+    pub kind: ValueKind,
+    pub value: str,
+    pub span: Span,
+}
+
+@derive(Eq, Show)
+pub struct Attr {
+    pub name: str,
+    pub args: Vec<AttrArg>,
+    pub span: Span,
+}
+
+/// A type as written: `Vec<Option<T>>` is `Vec` with one argument. A form without a name (a tuple, a
+/// slice, a function) has its whole text as the name, which no declaration can have. The name is
+/// empty below `MAX_TYPE_DEPTH`.
+@derive(Eq, Show)
+pub struct WrittenType {
+    pub name: str,
+    pub args: Vec<WrittenType>,
+    pub span: Span,
+}
+
+@derive(Eq, Show)
+pub struct WrittenField {
+    pub attrs: Vec<Attr>,
+    pub name: str,
+    pub r#type: WrittenType,
+    /// The default, when it is one string literal.
+    pub default_text: Option<str>,
+    pub span: Span,
+}
+
+@derive(Eq, Show)
+pub struct WrittenVariant {
+    pub attrs: Vec<Attr>,
+    pub name: str,
+    pub fields: Vec<WrittenField>,
+    pub positional: bool,
+    pub span: Span,
+}
+
+@derive(Eq, Show)
+pub struct Operation {
+    pub attrs: Vec<Attr>,
+    pub name: str,
+    pub generic: bool,
+    pub params: Vec<WrittenField>,
+    pub output: Option<WrittenType>,
+    pub fails: Vec<WrittenType>,
+    pub span: Span,
+}
+
+@derive(Eq, Show)
+pub enum Body {
+    Struct { fields: Vec<WrittenField> }
+    Enum { variants: Vec<WrittenVariant> }
+    Service { operations: Vec<Operation> }
+    Alias
+}
+
+@derive(Eq, Show)
+pub struct Declaration {
+    pub namespace_name: str,
+    pub name: str,
+    pub attrs: Vec<Attr>,
+    pub generic: bool,
+    pub body: Body,
+    pub span: Span,
+}
+
+/// `impl http.Status for E`. `status` is empty when the body is more than one number.
+@derive(Eq, Show)
+pub struct StatusImpl {
+    pub namespace_name: str,
+    pub error_name: str,
+    pub status: Option<u32>,
+    pub span: Span,
+}
+
+@derive(Eq, Show)
+pub struct Parsed {
+    pub declarations: Vec<Declaration>,
+    pub statuses: Vec<StatusImpl>,
+}
+
+/// Blood's parser does not read the file.
+pub struct Refused { pub diagnostic: Diagnostic }
+
+/// The attribute called `name`, when it is there.
+pub fn find_attr(attrs: Vec<Attr>, name: str) -> Option<Attr> {
+    for a in attrs {
+        if a.name == name { return .Some(a.clone()) }
+    }
+    .None
+}

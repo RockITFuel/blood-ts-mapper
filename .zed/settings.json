@@ -1,0 +1,18 @@
+{
+  "languages": {
+    "TypeScript": { "language_servers": ["typescript-language-server", "!vtsls", "!eslint"] },
+    // The same server also gets the unsaved text of open .blood files.
+    "Blood": { "language_servers": ["typescript-language-server"] }
+  },
+  "lsp": {
+    // Zed's name for the slot; what runs in it is tsrs, the TypeScript 7 language server.
+    "typescript-language-server": {
+      "binary": {
+        "path": "./node_modules/.bin/tsrs",
+        "arguments": ["--lsp", "--stdio"]
+      },
+      // Lets it start the content mapper; the editor's form of `--runExternalCode`.
+      "initialization_options": { "runExternalCode": true }
+    }
+  }
+}

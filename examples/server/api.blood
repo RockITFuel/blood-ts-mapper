@@ -1,0 +1,122 @@
+/// HTTP API over alarm cases. The mapper reads this file; the frontends import it.
+namespace alarm_cases
+
+/// The case does not exist, or belongs to another tenant.
+@derive(Eq, Show)
+pub struct NotFound { pub message_key: str = "alarm_cases.not_found" }
+
+/// The caller may not do this.
+@derive(Eq, Show)
+pub struct Forbidden { pub message_key: str = "alarm_cases.forbidden" }
+
+impl http.Status for NotFound {
+    fn status(_e: Self) -> u16 { 404 }
+}
+
+impl http.Status for Forbidden {
+    fn status(_e: Self) -> u16 { 403 }
+}
+
+@derive(http.Api)
+@http.api(prefix: "/api")
+pub service AlarmCasesApi {
+    /// One case of the caller's tenant.
+    @http.get(path: "/alarm-cases/{id}")
+    @http.request(req)
+    fn get(id: AlarmCaseId, req: http.Request) -> AlarmCase fails { NotFound, Forbidden }
+
+    /// The cases of a tenant, oldest first.
+    @http.get(path: "/alarm-cases")
+    @http.request(req)
+    fn list(tenant_id: TenantId, status: Option<CaseStatus>, req: http.Request) -> Vec<AlarmCase> fails { Forbidden }
+
+    /// Puts a case on somebody's name.
+    @http.post(path: "/alarm-cases/{id}/assign")
+    @http.request(req)
+    fn assign(id: AlarmCaseId, input: AssignAlarmCase, req: http.Request) -> AlarmCase fails { NotFound, Forbidden }
+
+    /// Takes a case off the board.
+    @http.delete(path: "/alarm-cases/{id}")
+    @http.request(req)
+    fn archive(id: AlarmCaseId, req: http.Request) -> () fails { NotFound, Forbidden }
+
+    /// Says that the process answers.
+    @http.get(path: "/health", public: true)
+    fn health() -> HealthReport
+}
+
+/// What a caller may do.
+@derive(Copy, Eq, Show)
+pub enum Permission { View, Manage }
+
+/// Who is calling.
+pub struct Caller {
+    pub tenant_id: TenantId,
+    pub may_manage: bool,
+}
+
+/// TEST STAND-IN, NOT AUTHENTICATION: believes the `X-Test-Tenant` and `X-Test-Role` headers.
+priv fn test_caller(req: http.Request) -> Caller fails { Forbidden } {
+    let .Some(tenant) = req.header("X-Test-Tenant") else { fail Forbidden {} }
+    Caller { tenant_id: TenantId { value: tenant }, may_manage: (req.header("X-Test-Role") ?? "") == "manager" }
+}
+
+/// The caller, once it holds `permission`.
+priv fn require_permission(req: http.Request, permission: Permission) -> Caller fails { Forbidden } {
+    let caller = test_caller(req)?
+    if permission == .Manage && !caller.may_manage { fail Forbidden {} }
+    caller
+}
+
+/// Where the case with `id` stands in `cases`, when it belongs to the caller's tenant.
+priv fn position_of(cases: Vec<AlarmCase>, id: AlarmCaseId, tenant_id: TenantId) -> u64 fails { NotFound } {
+    for i in 0..cases.len() {
+        if cases[i].id == id && cases[i].tenant_id == tenant_id { return i }
+    }
+    fail NotFound {}
+}
+
+/// A layer step may only call a function without type parameters, so this one names them.
+priv fn new_case_store(move seed: Vec<AlarmCase>) -> std.sync.Shared<std.sync.Mutex<Vec<AlarmCase>>> {
+    std.sync.Shared.new_mutex<Vec<AlarmCase>>(move seed)
+}
+
+/// Answers from memory.
+pub layer AlarmCasesApi.Memory(move seed: Vec<AlarmCase>): AlarmCasesApi {
+    let cases: std.sync.Shared<std.sync.Mutex<Vec<AlarmCase>>> = new_case_store(move seed)
+
+    fn get(id: AlarmCaseId, req: http.Request) -> AlarmCase fails { NotFound, Forbidden } {
+        let caller = require_permission(req, .View)?
+        std.sync.Shared.with_mutex(cases, { all =>
+            let i = position_of(all, id, caller.tenant_id)?
+            all[i].clone()
+        })
+    }
+
+    fn list(tenant_id: TenantId, status: Option<CaseStatus>, req: http.Request) -> Vec<AlarmCase> fails { Forbidden } {
+        let caller = require_permission(req, .View)?
+        if caller.tenant_id != tenant_id { fail Forbidden {} }
+        std.sync.Shared.with_mutex(cases, { all => all.filter({ c => c.tenant_id == tenant_id && (status ?? c.status) == c.status }) })
+    }
+
+    fn assign(id: AlarmCaseId, input: AssignAlarmCase, req: http.Request) -> AlarmCase fails { NotFound, Forbidden } {
+        let caller = require_permission(req, .Manage)?
+        std.sync.Shared.with_mutex(cases, { mut all =>
+            let i = position_of(all, id, caller.tenant_id)?
+            all[i].status = .Assigned
+            all[i].assignee = .Some(input.assignee.clone())
+            all[i].history.push(.Assigned { at: input.at, assignee: input.assignee.clone() })
+            all[i].clone()
+        })
+    }
+
+    fn archive(id: AlarmCaseId, req: http.Request) -> () fails { NotFound, Forbidden } {
+        let caller = require_permission(req, .Manage)?
+        std.sync.Shared.with_mutex(cases, { mut all =>
+            let i = position_of(all, id, caller.tenant_id)?
+            let _ = all.remove(i) catch { std.NotFound { .. } => fail NotFound {} }
+        })
+    }
+
+    fn health() -> HealthReport { HealthReport { ready: true } }
+}

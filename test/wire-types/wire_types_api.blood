@@ -1,0 +1,82 @@
+/// Services that answer what they received, so a test can compare both sides.
+namespace wire_types
+
+@derive(Eq, Show)
+pub struct Missing { pub message_key: str = "wire_types.missing" }
+
+impl http.Status for Missing {
+    fn status(_e: Self) -> u16 { 404 }
+}
+
+@derive(http.Api)
+@http.api(prefix: "/api/")
+pub service WireTypesApi {
+    @http.post(path: "/numbers") fn numbers(input: Numbers) -> Numbers
+    @http.put(path: "/containers") fn containers(input: Containers) -> Containers
+    @http.patch(path: "/names") fn names(input: Names) -> Names
+    @http.post(path: "/tree", status: 201) fn tree(input: Tree) -> Tree
+    @http.post(path: "/untagged") fn untagged(input: Vec<Untagged>) -> Vec<Untagged>
+    @http.post(path: "/tagged") fn tagged(input: Vec<Tagged>) -> Vec<Tagged>
+    @http.post(path: "/expression") fn expression(input: Expression) -> Expression
+    @http.post(path: "/empty") fn empty(input: Empty) -> Empty
+    @http.post(path: "/option") fn option(input: Option<Label>) -> Option<Label>
+    @http.post(path: "/text") fn text(input: str) -> Label
+    @http.post(path: "/count") fn count(input: Count) -> u64
+    @http.delete(path: "/tree")
+    @http.body(input)
+    fn delete(input: Tree) -> Tree
+
+    @http.get(path: "/path/{text}/{label}/{count}/{sort}/{flag}/{a_u8}/{a_u16}/{a_u32}/{a_u64}/{a_i8}/{a_i16}/{a_i32}/{a_i64}")
+    fn in_path(text: str, label: Label, count: Count, sort: Sort, flag: bool, a_u8: u8, a_u16: u16, a_u32: u32, a_u64: u64, a_i8: i8, a_i16: i16, a_i32: i32, a_i64: i64) -> Received
+
+    @http.get(path: "/query")
+    fn in_query(text: str, label: Label, count: Count, sort: Sort, flag: bool, a_u8: u8, a_u16: u16, a_u32: u32, a_u64: u64, a_i8: i8, a_i16: i16, a_i32: i32, a_i64: i64) -> Received
+
+    @http.get(path: "/query-containers")
+    fn query_containers(option: Option<str>, option_sort: Option<Sort>, labels: Vec<Label>, sorts: Vec<Sort>, bytes: Vec<u8>, r#type: Option<u64>) -> ReceivedQuery
+
+    /// Fails for 0; a text that is no number never reaches the handler.
+    @http.get(path: "/items/{id}") fn item(id: u64) -> u64 fails { Missing }
+
+    /// JSON has no NaN.
+    @http.get(path: "/not-a-number") fn not_a_number() -> f64
+
+    @http.post(path: "/nothing", status: 200) fn nothing() -> ()
+
+    @http.get(path: "/constructor") fn constructor() -> bool
+}
+
+priv fn received(text: str, label: Label, count: Count, sort: Sort, flag: bool, numbers: Numbers) -> Received {
+    Received { text: text.clone(), label: label.clone(), count, sort, flag, numbers }
+}
+
+pub layer WireTypesApi.Echo: WireTypesApi {
+    fn numbers(input: Numbers) -> Numbers { input }
+    fn containers(input: Containers) -> Containers { input.clone() }
+    fn names(input: Names) -> Names { input.clone() }
+    fn tree(input: Tree) -> Tree { input.clone() }
+    fn untagged(input: Vec<Untagged>) -> Vec<Untagged> { input.clone() }
+    fn tagged(input: Vec<Tagged>) -> Vec<Tagged> { input.clone() }
+    fn expression(input: Expression) -> Expression { input.clone() }
+    fn empty(input: Empty) -> Empty { input }
+    fn option(input: Option<Label>) -> Option<Label> { input.clone() }
+    fn text(input: str) -> Label { Label { value: input.clone() } }
+    fn count(input: Count) -> u64 { input.value }
+    fn delete(input: Tree) -> Tree { input.clone() }
+    fn in_path(text: str, label: Label, count: Count, sort: Sort, flag: bool, a_u8: u8, a_u16: u16, a_u32: u32, a_u64: u64, a_i8: i8, a_i16: i16, a_i32: i32, a_i64: i64) -> Received {
+        received(text, label, count, sort, flag, Numbers { a_u8, a_u16, a_u32, a_u64, a_i8, a_i16, a_i32, a_i64, a_f64: 0.0 })
+    }
+    fn in_query(text: str, label: Label, count: Count, sort: Sort, flag: bool, a_u8: u8, a_u16: u16, a_u32: u32, a_u64: u64, a_i8: i8, a_i16: i16, a_i32: i32, a_i64: i64) -> Received {
+        received(text, label, count, sort, flag, Numbers { a_u8, a_u16, a_u32, a_u64, a_i8, a_i16, a_i32, a_i64, a_f64: 0.0 })
+    }
+    fn query_containers(option: Option<str>, option_sort: Option<Sort>, labels: Vec<Label>, sorts: Vec<Sort>, bytes: Vec<u8>, r#type: Option<u64>) -> ReceivedQuery {
+        ReceivedQuery { option: option.clone(), option_sort, labels: labels.clone(), sorts: sorts.clone(), bytes: bytes.clone(), r#type }
+    }
+    fn item(id: u64) -> u64 fails { Missing } {
+        if id == 0 { fail Missing {} }
+        id
+    }
+    fn not_a_number() -> f64 { 0.0 / 0.0 }
+    fn nothing() -> () { () }
+    fn constructor() -> bool { true }
+}

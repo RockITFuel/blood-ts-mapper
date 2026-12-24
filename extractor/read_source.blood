@@ -1,0 +1,236 @@
+/// The declarations of one file, from the syntax tree of Blood's own parser (`parser/vendor`). A
+/// file that parser refuses is one diagnostic at its place, and nothing of it is used.
+namespace contract
+
+priv struct SourceReader {
+    text: str,
+    file: u32,
+    tree: contract.blood_parser.Surface,
+    /// The tree has no place for the name of a field or a variant; the tokens do.
+    tokens: Vec<contract.blood_parser.LexToken>,
+    line_starts: Vec<u64>,
+}
+
+/// Deeper types are refused, so that no reader of the IR can run out of stack.
+pub const MAX_TYPE_DEPTH: u64 = 32
+
+priv fn line_starts_of(text: str) -> Vec<u64> {
+    let starts: Vec<u64> = [0]
+    for i in 0..text.len() { if text.byte(i) == '\n' { starts.push(i + 1) } }
+    starts
+}
+
+/// `lo` to `hi`, with the line and the column of `lo`.
+priv fn span_in(line_starts: Vec<u64>, file: u32, lo: u32, hi: u32) -> Span {
+    let start = lo.to_u64()
+    let low: u64 = 0
+    let high = line_starts.len()
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if line_starts[middle] <= start { low = middle } else { high = middle }
+    }
+    Span { file, start, length: hi.to_u64() - start, line: low + 1, column: start - line_starts[low] + 1 }
+}
+
+priv fn SourceReader.span(r: SourceReader, at: contract.blood_parser.TextSpan) -> Span { span_in(r.line_starts, r.file, at.lo, at.hi) }
+
+priv fn SourceReader.written(r: SourceReader, at: contract.blood_parser.TextSpan) -> str { r.text[at.lo.to_u64()..at.hi.to_u64()].clone() }
+
+/// The index of the first token that starts at `from` or later.
+priv fn SourceReader.token_at(r: SourceReader, from: u32) -> u64 {
+    let low: u64 = 0
+    let high = r.tokens.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if r.tokens[middle].span.lo < from { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// Where `name` stands first in `within`, from `from` on. The raw form `r#type` spells `type`.
+priv fn SourceReader.name_span(r: SourceReader, name: str, from: u32, within: contract.blood_parser.TextSpan) -> Span {
+    for i in r.token_at(from)..r.tokens.len() {
+        let token = r.tokens[i]
+        if token.span.lo >= within.hi { break }
+        if token.text == name || token.text == "r#$name" { return r.span(token.span) }
+    }
+    r.span(within)
+}
+
+/// The text a string literal stands for; nothing for another expression or an interpolation.
+priv fn SourceReader.text_of(r: SourceReader, id: contract.blood_parser.SurfaceExprId) -> Option<str> {
+    let e = r.tree.exprs[id.index()]
+    let i = r.token_at(e.span.lo)
+    if !(e.kind is .Lit { .. } | .Format { .. }) || i >= r.tokens.len() || r.tokens[i].span.hi != e.span.hi { return .None }
+    let scratch = contract.blood_parser.new_surface()
+    let parts = contract.blood_parser.string_parts(r.tokens[i].clone(), mut scratch) ?? return .None
+    if parts.len() != 1 { return .None }
+    if parts[0] is .Text { decoded } { .Some(decoded.clone()) } else { .None }
+}
+
+/// The dotted name an expression spells, such as `std.Json` in `@derive(std.Json)`. A loop, because
+/// the parser sets no limit to the number of dots.
+priv fn SourceReader.path_of(r: SourceReader, id: contract.blood_parser.SurfaceExprId) -> Option<str> {
+    let parts: Vec<str> = []
+    let at = id
+    loop {
+        match r.tree.exprs[at.index()].kind {
+            .Path { name } => { parts.push(name.clone()); break }
+            .Field { base, name } => { parts.push(name.clone()); at = base }
+            _ => return .None
+        }
+    }
+    parts.reverse()
+    .Some(std.text.join(parts, "."))
+}
+
+priv fn SourceReader.attr_arg(r: SourceReader, a: contract.blood_parser.SurfaceAttr, arg: contract.blood_parser.SurfaceAttrArg, from: u32) -> AttrArg {
+    let value = r.tree.exprs[arg.value.index()].span
+    let written = r.written(value)
+    if arg.key.is_empty() { return AttrArg { key: r.path_of(arg.value) ?? written, kind: .Flag, value: "", span: r.span(value) } }
+    let start = r.name_span(arg.key, from, a.span)
+    let span = Span { length: value.hi.to_u64() - start.start, ..start }
+    if r.text_of(arg.value) is .Some(text) { return AttrArg { key: arg.key.clone(), kind: .Text, value: text, span } }
+    let is_number = r.tokens[r.token_at(value.lo)].kind is .Number
+    AttrArg { key: arg.key.clone(), kind: if is_number { .Number } else { .Other }, value: written, span }
+}
+
+priv fn SourceReader.attrs(r: SourceReader, written: Vec<contract.blood_parser.SurfaceAttr>) -> Vec<Attr> {
+    let out: Vec<Attr> = []
+    for a in written {
+        let args: Vec<AttrArg> = []
+        // The arguments start after `@` and the path.
+        let from = a.span.lo + 1 + a.path.len().to_u32()
+        for arg in a.args {
+            args.push(r.attr_arg(a, arg, from))
+            from = r.tree.exprs[arg.value.index()].span.hi
+        }
+        out.push(Attr { name: a.path.clone(), args, span: r.span(a.span) })
+    }
+    out
+}
+
+priv fn SourceReader.type_at(r: SourceReader, id: contract.blood_parser.SurfaceTyId, depth: u64) -> WrittenType {
+    let t = r.tree.types[id.index()]
+    let span = r.span(t.span)
+    if depth == MAX_TYPE_DEPTH { return WrittenType { name: "", args: [], span } }
+    match t.kind {
+        .Path { name, args } => WrittenType { name: name.clone(), args: [r.type_at(arg, depth + 1) for arg in args], span }
+        .Unit => WrittenType { name: "()", args: [], span }
+        _ => WrittenType { name: r.written(t.span), args: [], span }
+    }
+}
+
+priv fn SourceReader.types(r: SourceReader, ids: Vec<contract.blood_parser.SurfaceTyId>) -> Vec<WrittenType> { [r.type_at(id, 0) for id in ids] }
+
+/// Where the attributes in front of a member end.
+priv fn after_attrs(attrs: Vec<contract.blood_parser.SurfaceAttr>, whole: contract.blood_parser.TextSpan) -> u32 {
+    if attrs.is_empty() { whole.lo } else { attrs[attrs.len() - 1].span.hi }
+}
+
+priv fn SourceReader.fields(r: SourceReader, written: Vec<contract.blood_parser.SurfaceField>) -> Vec<WrittenField> {
+    let out: Vec<WrittenField> = []
+    for f in written {
+        let default_text: Option<str> = if f.default is .Some(id) { r.text_of(id) } else { .None }
+        let span = r.name_span(f.name, after_attrs(f.attrs, f.span), f.span)
+        out.push(WrittenField { attrs: r.attrs(f.attrs), name: f.name.clone(), r#type: r.type_at(f.ty, 0), default_text, span })
+    }
+    out
+}
+
+priv fn SourceReader.variants(r: SourceReader, written: Vec<contract.blood_parser.SurfaceVariant>) -> Vec<WrittenVariant> {
+    let out: Vec<WrittenVariant> = []
+    for v in written {
+        // The parser names the fields of `V(A, B)` "0" and "1", which no source can write.
+        let positional = v.fields.len() > 0 && v.fields[0].name == "0"
+        let span = r.name_span(v.name, after_attrs(v.attrs, v.span), v.span)
+        out.push(WrittenVariant { attrs: r.attrs(v.attrs), name: v.name.clone(), fields: if positional { [] } else { r.fields(v.fields) }, positional, span })
+    }
+    out
+}
+
+priv fn SourceReader.params(r: SourceReader, written: Vec<contract.blood_parser.SurfaceParam>) -> Vec<WrittenField> {
+    [WrittenField {
+        attrs: r.attrs(p.attrs),
+        name: p.name.clone(),
+        r#type: r.type_at(p.ty, 0),
+        default_text: .None,
+        span: r.name_span(p.name, after_attrs(p.attrs, p.span), p.span),
+    } for p in written]
+}
+
+/// The members of a service. One with a body is a default, and has the same signature.
+priv fn SourceReader.operations(r: SourceReader, members: Vec<contract.blood_parser.SurfaceMemberId>) -> Vec<Operation> {
+    let out: Vec<Operation> = []
+    for id in members {
+        let m = r.tree.members[id.index()]
+        match m.kind {
+            .Sig { generics, params, ret, fails_row, .. } | .Fn { generics, params, ret, fails_row, .. } => {
+                let output: Option<WrittenType> = if ret is .Some(t) { .Some(r.type_at(t, 0)) } else { .None }
+                let fails = match fails_row {
+                    .None => []
+                    .Declared { errors } | .Forwarded { errors } => r.types(errors)
+                }
+                out.push(Operation { attrs: r.attrs(m.attrs), name: m.name.clone(), generic: !generics.is_empty(), params: r.params(params), output, fails, span: r.span(m.name_span) })
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The number in `404`, `404u16` or `0x194`.
+pub fn status_number(text: str) -> Option<u32> {
+    let (n, _) = contract.blood_parser.lex_integer(text, 0) ?? return .None
+    if n > 599 { .None } else { .Some(n.to_u32()) }
+}
+
+/// The status in `fn status(..) -> u16 { N }`; nothing when the body is more than one number.
+priv fn SourceReader.status_of(r: SourceReader, members: Vec<contract.blood_parser.SurfaceMemberId>) -> Option<u32> {
+    for id in members {
+        let m = r.tree.members[id.index()]
+        if m.name != "status" { continue }
+        let .Fn { body, .. } = m.kind else { return .None }
+        let .Block { stmts, tail: .Some(tail) } = r.tree.exprs[body.index()].kind else { return .None }
+        if stmts.is_empty() && r.tree.exprs[tail.index()].kind is .Lit { spelling } { return status_number(spelling) }
+        return .None
+    }
+    .None
+}
+
+priv fn refusal(text: str, file: u32, diags: Vec<contract.blood_parser.Diag>) -> Diagnostic {
+    let message = "Blood's parser refuses this file"
+    let span = Span { file, start: 0, length: 0, line: 1, column: 1 }
+    if diags.get_view(0) is .Some(first) {
+        for arg in first.args { if arg is .Word { text: word } { message = word.clone() } }
+        if first.site is .Text { lo, hi } { span = span_in(line_starts_of(text), file, lo, hi) }
+    }
+    Diagnostic { code: "syntax", message, span }
+}
+
+pub fn read_source(text: str, file: u32) -> Parsed fails { Refused } {
+    let (tree, tokens) = try { (contract.blood_parser.parse(text)?, contract.blood_parser.parse_lex_for_parse(text)?) } catch {
+        contract.blood_parser.Rejected { diags } => fail Refused { diagnostic: refusal(text, file, diags) }
+    }
+    let r = SourceReader { text: text.clone(), file, tree, tokens, line_starts: line_starts_of(text) }
+    let declarations: Vec<Declaration> = []
+    let statuses: Vec<StatusImpl> = []
+    for item in r.tree.items {
+        let body: Body = match item.kind {
+            .Struct { fields } => .Struct { fields: r.fields(fields) }
+            .Enum { variants } => .Enum { variants: r.variants(variants) }
+            .Service { members, .. } => .Service { operations: r.operations(members) }
+            .Alias { .. } => .Alias
+            .Impl { trait_ty, for_ty, members, .. } => {
+                if r.type_at(trait_ty, 0).name == "http.Status" {
+                    let error = r.type_at(for_ty, 0)
+                    statuses.push(StatusImpl { namespace_name: item.ns.clone(), error_name: error.name, status: r.status_of(members), span: error.span })
+                }
+                continue
+            }
+            _ => continue
+        }
+        declarations.push(Declaration { namespace_name: item.ns.clone(), name: item.name.clone(), attrs: r.attrs(item.attrs), generic: !item.generics.is_empty(), body, span: r.span(item.name_span) })
+    }
+    Parsed { declarations, statuses }
+}

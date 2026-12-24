@@ -1,0 +1,49 @@
+/// Paths where a value could also be the literal text of another route. Each operation answers its
+/// own name and what it received, so a test sees which one a call reached.
+namespace wire_types.siblings
+
+@derive(std.Json, Eq, Show)
+pub struct Reached {
+    pub operation: str,
+    pub values: Vec<str>,
+}
+
+@derive(http.Api)
+@http.api(prefix: "/siblings")
+pub service SiblingsApi {
+    @http.get(path: "/cases/{id}") fn get_case(id: str) -> Reached
+    @http.get(path: "/cases/latest") fn get_latest() -> Reached
+    /// The escape a client would try first for the value `latest`.
+    @http.get(path: "/cases/%6Catest") fn get_escaped_latest() -> Reached
+    @http.delete(path: "/cases/{id}") fn delete_case(id: str) -> Reached
+    @http.delete(path: "/cases/all") fn delete_all() -> Reached
+    /// There is no GET here: Blood answers 405 to one, and does not go on to `/cases/{id}`.
+    @http.post(path: "/cases/draft") fn post_draft() -> Reached
+    @http.get(path: "/cases/{id}/notes/{note}") fn get_note(id: str, note: str) -> Reached
+    @http.get(path: "/cases/all/notes/{note}") fn get_any_note(note: str) -> Reached
+    @http.get(path: "/cases/{id}/notes/new") fn get_new_note(id: str) -> Reached
+    @http.get(path: "/names/{name}") fn get_name(name: str) -> Reached
+    @http.get(path: "/names/%20") fn get_space() -> Reached
+    @http.get(path: "/names/%C3%A9") fn get_accent() -> Reached
+    @http.get(path: "/A") fn plain() -> Reached
+    @http.get(path: "/%41") fn escaped() -> Reached
+}
+
+priv fn reached(operation: str, values: Vec<str>) -> Reached { Reached { operation: operation.clone(), values: values.clone() } }
+
+pub layer SiblingsApi.Fixed: SiblingsApi {
+    fn get_case(id: str) -> Reached { reached("get_case", [id.clone()]) }
+    fn get_latest() -> Reached { reached("get_latest", []) }
+    fn get_escaped_latest() -> Reached { reached("get_escaped_latest", []) }
+    fn delete_case(id: str) -> Reached { reached("delete_case", [id.clone()]) }
+    fn delete_all() -> Reached { reached("delete_all", []) }
+    fn post_draft() -> Reached { reached("post_draft", []) }
+    fn get_note(id: str, note: str) -> Reached { reached("get_note", [id.clone(), note.clone()]) }
+    fn get_any_note(note: str) -> Reached { reached("get_any_note", [note.clone()]) }
+    fn get_new_note(id: str) -> Reached { reached("get_new_note", [id.clone()]) }
+    fn get_name(name: str) -> Reached { reached("get_name", [name.clone()]) }
+    fn get_space() -> Reached { reached("get_space", []) }
+    fn get_accent() -> Reached { reached("get_accent", []) }
+    fn plain() -> Reached { reached("plain", []) }
+    fn escaped() -> Reached { reached("escaped", []) }
+}

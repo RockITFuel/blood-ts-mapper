@@ -1,0 +1,21 @@
+{
+  "name": "blood-content-mapper",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    "./client": "./src/client.ts",
+    "./plugin": "./src/plugin.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  },
+  "typescript": {
+    "contentMapper": {
+      "exec": ["bun", "src/server.ts"],
+      "extensions": [".blood"],
+      "dynamicConfig": true
+    }
+  }
+}

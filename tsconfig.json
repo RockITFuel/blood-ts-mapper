@@ -1,0 +1,12 @@
+{
+  "extends": "./examples/client/tsconfig.json",
+  "compilerOptions": { "types": ["bun"], "noUnusedLocals": true },
+  "include": ["mapper/src", "test/*.ts", "bench", "scripts", "examples/client", "examples/broken-field"],
+  "contentMappers": [
+    {
+      "package": "blood-content-mapper",
+      "extensions": [".blood"],
+      "options": { "packages": ["./examples/server", "./test/wire-types"] }
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+/// The contract IR: what the mapper and the client plugin know about a Blood package. Names are
+/// written as JSON and TypeScript need them, so `r#type` is `type` here; a span still covers the
+/// text as it stands in the source.
+namespace contract
+
+/// The version the reader checks; raise it when a field changes meaning.
+pub const IR_VERSION: u32 = 1
+
+/// A place in a `.blood` file. `start` and `length` count UTF-8 bytes; `line` and `column` start at 1
+/// and `column` counts bytes too.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Span {
+    pub file: u32,
+    pub start: u64,
+    pub length: u64,
+    pub line: u64,
+    pub column: u64,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TypeKind { Unit, Scalar, Named, Option, List }
+
+/// `name` is set for a scalar and a named type, `items` holds the one element type of an option or a list.
+@derive(Eq, Show, std.Json)
+pub struct TypeRef {
+    pub kind: TypeKind,
+    @std.Json(omit_empty: true) pub name: str = "",
+    @std.Json(omit_empty: true) pub items: Vec<TypeRef> = [],
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Field {
+    pub name: str,
+    pub wire: str,
+    pub r#type: TypeRef,
+    pub span: Span,
+    pub type_span: Span,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Variant {
+    pub name: str,
+    pub wire: str,
+    pub fields: Vec<Field>,
+    pub span: Span,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "kind")
+pub enum Shape {
+    Struct { fields: Vec<Field> }
+    /// A `@std.Json(transparent)` struct: on the wire it is its one field.
+    Brand { inner: TypeRef, inner_span: Span }
+    /// `tag` is the key of `@std.Json(tag: ..)`; empty means the variant's name wraps its fields.
+    Enum { tag: str, variants: Vec<Variant> }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TypeDecl {
+    pub name: str,
+    pub span: Span,
+    pub shape: Shape,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ErrorDecl {
+    pub name: str,
+    pub status: u32,
+    pub message_key: str,
+    pub span: Span,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ParamPlace { Path, Query, Body }
+
+@derive(Eq, Show, std.Json)
+pub struct Param {
+    pub name: str,
+    pub place: ParamPlace,
+    pub r#type: TypeRef,
+    pub span: Span,
+    pub type_span: Span,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ErrorRef {
+    pub name: str,
+    pub span: Span,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Method {
+    pub name: str,
+    pub http_method: str,
+    pub path: str,
+    pub status: u32,
+    pub params: Vec<Param>,
+    pub output: TypeRef,
+    pub output_span: Span,
+    pub errors: Vec<ErrorRef>,
+    pub span: Span,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Service {
+    pub name: str,
+    pub methods: Vec<Method>,
+    pub span: Span,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Diagnostic {
+    pub code: str,
+    pub message: str,
+    pub span: Span,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Contract {
+    pub version: u32,
+    pub files: Vec<str>,
+    pub types: Vec<TypeDecl>,
+    pub errors: Vec<ErrorDecl>,
+    pub services: Vec<Service>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+@derive(std.Json)
+pub struct SourceFile {
+    pub path: str,
+    pub text: str,
+}
+
+/// What the mapper sends on standard input.
+@derive(std.Json)
+pub struct Request { pub files: Vec<SourceFile> }

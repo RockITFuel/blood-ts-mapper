@@ -1,0 +1,74 @@
+/// The compiler definitions the vendored parser names but does not carry: diagnostics and
+/// arena ordinals. The shapes are the compiler's; what only the later
+/// compiler stages read is left out. Upstream: anomalyco/blood, MIT, see vendor/LICENSE.
+namespace contract.blood_parser
+
+@derive(Copy, Eq)
+pub enum Code {
+    Syntax
+    OldSyntax
+    UnclosedDelimiter
+    UnterminatedString
+}
+
+@derive(Copy)
+pub enum Site {
+    Text { lo: u32, hi: u32 }
+    Whole
+}
+
+pub enum DiagArg {
+    Word { text: str }
+    Num { n: u64 }
+}
+
+pub struct Diag {
+    pub code: Code
+    pub site: Site
+    pub args: Vec<DiagArg>
+}
+
+pub struct Rejected {
+    pub diags: Vec<Diag>
+}
+
+@derive(Copy, Eq)
+pub enum Binder {
+    View
+    Mut
+    Move
+}
+
+@derive(Copy, Eq)
+pub enum DeclOwnership {
+    Affine
+    Copy
+    Linear
+}
+
+@derive(Copy, Eq)
+pub enum DeferKind {
+    Always
+    OnFail
+}
+
+pub trait Ordinal {
+    fn of(value: u64) -> Self from {}
+    fn index(id: Self) -> u64
+}
+
+pub fn ordinal_word(value: u64) -> u32 requires value <= std.u32.MAX_U64 { value.to_u32() }
+
+/// The indices of `keys` in ascending, stable order. The token deriver sorts its terminals with it.
+pub fn sort_order<K: std.Ord>(keys: Vec<K>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..keys.len() {
+        order.push(i)
+        let at = i
+        while at > 0 && keys[order[at]] < keys[order[at - 1]] {
+            order.swap(at, at - 1)
+            at -= 1
+        }
+    }
+    order
+}

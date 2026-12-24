@@ -1,0 +1,35 @@
+{
+  "name": "blood-ts-mapper-repo",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": ["mapper"],
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "test:blood": "bun scripts/blood.ts",
+    "typecheck": "tsc -p examples/client --runExternalCode && tsc -p . --runExternalCode",
+    "example": "bun --preload ./test/preload.ts examples/client/run.ts",
+    "example:broken": "bun examples/broken-field/run.ts",
+    "matrix": "bun bench/matrix.ts support",
+    "bench": "bun bench/matrix.ts time",
+    "bench:editor": "bun bench/matrix.ts editor"
+  },
+  "dependencies": {
+    "blood-content-mapper": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.79.0",
+    "@types/bun": "1.4.4",
+    "oxlint": "1.98.0",
+    "tsrs": "7.1.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  },
+  "optionalDependencies": {
+    "bun-check-darwin-arm64": "npm:@oven/bun-darwin-aarch64@1.5.0",
+    "bun-check-darwin-x64": "npm:@oven/bun-darwin-x64@1.5.0",
+    "bun-check-linux-arm64": "npm:@oven/bun-linux-aarch64@1.5.0",
+    "bun-check-linux-x64": "npm:@oven/bun-linux-x64@1.5.0"
+  }
+}

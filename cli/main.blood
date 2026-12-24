@@ -1,0 +1,14 @@
+namespace contract_cli
+
+/// Reads a `contract.Request` as JSON on standard input and writes the `contract.Contract` as JSON on
+/// standard output. It opens no file: the caller holds the text, also of a file that is not saved yet.
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {}
+    let request = try { std.json.decode<contract.Request>(input.to_str()?)? } catch {
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("the request is not the expected JSON"); return 2 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("the request is not UTF-8"); return 2 }
+    }
+    std.sys.Stdio.write_out(std.json.encode(contract.extract(request.files)))?
+    0
+}

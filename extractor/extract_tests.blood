@@ -1,0 +1,320 @@
+/// What the extractor reads and what it refuses. A refusal names the construct and its place.
+namespace contract
+
+priv fn contract_of(text: str) -> Contract { extract([SourceFile { path: "a.blood", text: text.clone() }]) }
+
+/// `line:column message` of each diagnostic.
+priv fn refusals(text: str) -> Vec<str> {
+    [("${d.span.line}:${d.span.column} ${d.message}") for d in contract_of(text).diagnostics]
+}
+
+/// The name of the first field of the struct `name`, or what was refused.
+priv fn field_of(text: str, name: str) -> str {
+    let contract = contract_of(text)
+    if !contract.diagnostics.is_empty() { return contract.diagnostics[0].message.clone() }
+    for t in contract.types {
+        if t.name == name && t.shape is .Struct { fields } { return fields[0].name.clone() }
+    }
+    ""
+}
+
+/// A service whose one method answers `Row`, with `members` as the fields of `Row` on line 2.
+priv fn with_row(members: str) -> str {
+    """
+    @derive(std.Json)
+    struct Row { $members }
+    @derive(http.Api)
+    service Api {
+        @http.get(path: "/row")
+        fn row() -> Row
+    }
+    """
+}
+
+/// A service with `operation` on lines 3 and 4, and one good error and type to use in it.
+priv fn with_operation(operation: str) -> str {
+    """
+    @derive(http.Api)
+    service Api {
+    $operation
+    }
+    struct Gone { message_key: str = "row.gone" }
+    impl http.Status for Gone { fn status(_e: Self) -> u16 { 410 } }
+    @derive(std.Json)
+    struct Row { n: u8 }
+    """
+}
+
+priv fn assert_refused(text: str, at: str, name: str) needs { std.test.Asserts } {
+    let found = refusals(text)
+    assert found.len() == 1
+    assert found[0].starts_with("$at ")
+    assert found[0].contains(name)
+}
+
+test "a raw identifier loses r# and keeps its place" {
+    let contract = contract_of(with_row("r#type: str, n: u64 = 3"))
+    assert contract.diagnostics.is_empty()
+    let .Struct { fields } = contract.types[0].shape else { assert false; return }
+    assert fields.len() == 2
+    assert fields[0].name == "type" && fields[0].wire == "type"
+    assert fields[0].span.line == 2 && fields[0].span.column == 14 && fields[0].span.length == 6
+    assert fields[1].type_span.column == 30
+}
+
+test "fields may be separated by line breaks alone" {
+    let contract = contract_of(with_row("a: u8 = 1\n    /// doc\n    b: Vec<Option<str>>\n    c: bool\n"))
+    assert contract.diagnostics.is_empty()
+    let .Struct { fields } = contract.types[0].shape else { assert false; return }
+    assert fields.len() == 3
+    assert fields[1].r#type.items[0].kind == .Option
+    assert fields[1].span.line == 4 && fields[1].span.column == 5
+}
+
+test "columns count bytes, also after text outside ASCII and with CRLF" {
+    let windows = contract_of(with_row("a: u8").replace("\n", "\r\n"))
+    assert windows.diagnostics.is_empty() && windows.types[0].span.line == 2 && windows.types[0].span.column == 8
+    let text = with_row("a: Nope").replace("struct Row", "/// é\nstruct Row")
+    assert_refused(text, "3:17", "`Nope`")
+}
+
+test "a rename changes the wire name only" {
+    let contract = contract_of(with_row("@std.Json(rename: \"other-name\") a: u8"))
+    let .Struct { fields } = contract.types[0].shape else { assert false; return }
+    assert fields[0].name == "a" && fields[0].wire == "other-name"
+}
+
+test "a type may contain itself through a list" {
+    let contract = contract_of(with_row("children: Vec<Row>"))
+    assert contract.diagnostics.is_empty() && contract.types.len() == 1
+}
+
+test "types without a TypeScript mapping are refused by name" {
+    assert_refused(with_row("a: Map<str, u32>"), "2:17", "`Map`")
+    assert_refused(with_row("a: Vec<Set<str>>"), "2:21", "`Set`")
+    assert_refused(with_row("a: (u8, str)"), "2:17", "`(u8, str)`")
+    assert_refused(with_row("a: [u8; 4]"), "2:17", "`[u8; 4]`")
+    assert_refused(with_row("a: Vec<fn(u8) -> u8>"), "2:21", "`fn(u8) -> u8`")
+    assert_refused(with_row("a: f32"), "2:17", "`f32`")
+    assert_refused(with_row("a: std.json.Value"), "2:17", "`std.json.Value`")
+    assert_refused(with_row("a: http.Request"), "2:17", "`http.Request`")
+    assert_refused(with_row("a: Option<Option<u8>>"), "2:17", "Option<Option<..>>")
+    assert_refused("${with_row("a: Percent")}\ntype Percent = u64 where self <= 100", "2:17", "`Percent`")
+    assert_refused("${with_row("a: Page<u8>")}\n@derive(std.Json) struct Page<T> { items: Vec<T> }", "2:17", "`Page`")
+    assert_refused("${with_row("a: Plain")}\nstruct Plain { n: u8 }", "2:17", "`Plain` has no `@derive(std.Json)`")
+    assert_refused("${with_row("a: Pair")}\n@derive(std.Json) enum Pair { Two(u8, u8) }", "8:31", "`Two`")
+}
+
+test "a refused field is left out, not widened" {
+    let contract = contract_of(with_row("a: Map<str, u32>, b: u8"))
+    let .Struct { fields } = contract.types[0].shape else { assert false; return }
+    assert fields.len() == 1 && fields[0].name == "b"
+}
+
+test "attributes that change the JSON are refused by name" {
+    assert_refused(with_row("@std.Json(flatten: true) a: u8"), "2:24", "`@std.Json(flatten)`")
+    assert_refused(with_row("@std.Json(omit_empty: true) a: Option<u8>"), "2:24", "`@std.Json(omit_empty)`")
+    assert_refused("@std.Json(rename_all: \"camelCase\")\n${with_row("a: u8")}", "1:11", "`@std.Json(rename_all)`")
+}
+
+test "errors a client cannot tell apart are refused by name" {
+    assert_refused(with_operation("@http.get(path: \"/a\")\nfn a() -> Row fails { std.NotFound }"), "4:23", "`std.NotFound`")
+    let other = "\nstruct Lost { message_key: str = \"row.lost\" }\nimpl http.Status for Lost { fn status(_e: Self) -> u16 { 410 } }"
+    assert_refused("${with_operation("@http.get(path: \"/a\")\nfn a() -> Row fails { Gone, Lost }")}$other", "4:29", "both 410")
+    assert_refused("${with_operation("@http.get(path: \"/a\")\nfn a() -> Row fails { Gone, Bad }")}${other.replace("Lost", "Bad").replace("410", "422")}", "4:29", "status 422")
+    assert_refused("${with_operation("@http.get(path: \"/a\")\nfn a() -> Row fails { Bad }")}${other.replace("Lost", "Bad").replace("410", "700")}", "4:23", "one number")
+    assert_refused("${with_operation("@http.get(path: \"/a\")\nfn a() -> Row fails { Bad }")}${other.replace("Lost", "Bad").replace("410", "if x { 1 } else { 2 }")}", "4:23", "one number")
+    assert_refused("${with_operation("@http.get(path: \"/a\")\nfn a() -> Row fails { Bad }")}${other.replace("Lost", "Bad").replace("410", "log(); 410")}", "4:23", "one number")
+}
+
+test "routes a client cannot call are refused by name" {
+    assert_refused(with_operation("@http.get(path: \"/a/*rest\")\nfn a(rest: str) -> Row"), "4:4", "`/a/*rest`")
+    assert_refused(with_operation("@http.get(path: \"/a\")\n@http.headers(b: \"X-B\") fn a(b: str) -> Row"), "4:1", "`@http.headers`")
+    assert_refused(with_operation("@http.get(path: \"/a\")\nfn a() -> str"), "4:11", "`a` answers plain text")
+    assert_refused(with_operation("@http.get(path: \"/a\")\nfn a(row: Row) -> Row"), "4:11", "`Row` cannot be sent")
+    assert_refused(with_operation("@http.get(path: ROOT)\nfn a() -> Row"), "3:11", "`path` must be a plain string")
+    assert_refused(with_operation("// nothing\nfn a() -> Row"), "4:4", "`a` has no route attribute")
+    assert_refused(with_operation("@http.get(path: \"/a\") @http.body(row)\nfn a(row: Row) -> Row"), "4:6", "`@http.body(row)` on a GET")
+    assert_refused(with_operation("@http.head(path: \"/a\") @http.body(row)\nfn a(row: Row) -> ()"), "3:1", "`@http.head`")
+    assert_refused(with_operation("@http.get(path: \"/a\", status: 404)\nfn a() -> Row"), "3:23", "from 200 to 399")
+    assert_refused(with_operation("@http.get(path: \"/a\", status: GOOD)\nfn a() -> Row"), "3:23", "from 200 to 399")
+}
+
+test "a path a client would have to encode or fold is refused" {
+    for path in ["/é", "/%4", "/%zz", "/x%2Fy", "/x%2fy", "/%2e%2E/a", "/a/../b", "/./a", "//a", "/a|b", "/a^b", "/x{id}"] {
+        let found = refusals(with_operation("@http.get(path: \"$path\")\nfn a() -> Row"))
+        assert found.len() == 1 && found[0].contains("path `$path` is not supported")
+    }
+}
+
+test "a path or a query holds only what http.ParamValue reads as its JSON value" {
+    let operation = with_operation("@http.get(path: \"/a\")\nfn a(p: Sort) -> Row")
+    let unit = "@derive(std.Json, http.ParamValue) enum Sort { Up, Down }"
+    assert refusals("$operation\n$unit").is_empty()
+    let bad = "cannot be sent in a path or a query"
+    assert_refused("$operation\n${unit.replace(", http.ParamValue", "")}", "4:9", "`Sort` $bad: it has no `@derive(http.ParamValue)`")
+    assert_refused("$operation\n${unit.replace("Up", "@std.Json(rename: \"up!\") Up")}", "4:9", "`Up` is spelled differently")
+    assert_refused("$operation\n${unit.replace("Up", "@http.ParamValue(rename: \"up!\") Up")}", "4:9", "`Up` is spelled differently")
+    assert_refused("$operation\n@std.Json(tag: \"k\") $unit", "4:9", "`@std.Json` changes its JSON")
+    assert_refused("$operation\n@derive(std.Json) @std.Json(transparent) struct Sort { v: u8 }", "4:9", "no `@derive(http.ParamValue)`")
+    assert_refused(with_operation("@http.get(path: \"/a\")\nfn a(p: f64) -> Row"), "4:9", "`f64` $bad")
+    assert_refused(with_operation("@http.get(path: \"/a\")\nfn a(p: Vec<f64>) -> Row"), "4:13", "`f64` $bad")
+    assert_refused(with_operation("@http.get(path: \"/{p}\")\nfn a(p: Option<u8>) -> Row"), "4:9", "`Option` $bad")
+}
+
+test "an escaped path is the path itself, not the text it stands for" {
+    for path in ["/%41", "/%C3%A9", "/a%20b", "/%2ea"] {
+        let contract = contract_of(with_operation("@http.get(path: \"$path\")\nfn a() -> Row"))
+        assert contract.diagnostics.is_empty() && contract.services[0].methods[0].path == path
+    }
+}
+
+priv fn first_place(operation: str) -> ParamPlace { contract_of(with_operation(operation)).services[0].methods[0].params[0].place }
+
+test "DELETE sends a parameter in the query, and a body only when asked" {
+    assert first_place("@http.delete(path: \"/a\")\nfn a(n: u8) -> Row") == .Query
+    assert first_place("@http.delete(path: \"/a\") @http.body(n)\nfn a(n: u8) -> Row") == .Body
+    assert first_place("@http.post(path: \"/a\")\nfn a(n: u8) -> Row") == .Body
+}
+
+test "a name means the declaration Blood picks" {
+    let row = "@derive(std.Json) struct Row { root: u8 }\nnamespace a\n"
+    assert field_of("$row${with_row("own: u8")}", "Row") == "own"
+    let nested = "namespace x\n@derive(std.Json) struct Row { root: u8 }\nnamespace a.x\n@derive(std.Json) struct Row { nested: u8 }\nnamespace a\n"
+    let service = "@derive(http.Api) service Api { @http.get(path: \"/a\") fn a() -> x.Row }"
+    assert field_of("$nested$service", "Row") == "nested"
+    assert field_of("${nested.replace("namespace a.x\n", "namespace b.x\n")}$service", "Row") == "root"
+    assert field_of("namespace a\n@derive(std.Json) struct Option { own: u8 }\n${with_row("x: Option")}", "Option") == "own"
+}
+
+test "a name that Blood does not find, or that could mean two things, is refused" {
+    let parent = refusals("namespace a\n@derive(std.Json) struct Part { n: u8 }\nnamespace a.b\n${with_row("x: Part")}")
+    assert parent.len() == 1 && parent[0].contains("`Part` has no TypeScript mapping")
+    let two = refusals("namespace a\n@derive(std.Json) struct b.Part { n: u8 }\nnamespace a.b\n@derive(std.Json) struct Part { n: u8 }\nnamespace a\n${with_row("x: b.Part")}")
+    assert two.len() == 1 && two[0].contains("`b.Part` can mean more than one declaration")
+}
+
+/// Two namespaces that each have an error `Gone`, with status 410 and 404.
+priv fn two_gones() -> str {
+    let part = "struct Gone { message_key: str = \"gone\" }\nimpl http.Status for Gone { fn status(_e: Self) -> u16 { 410 } }\n@derive(http.Api) service Api { @http.get(path: \"/a\") fn a() -> u8 fails { Gone } }\n"
+    "namespace a\n${part}namespace b\n${part.replace("410", "404").replace("Api {", "Other {")}"
+}
+
+test "each error keeps the status of its own namespace" {
+    let contract = contract_of(two_gones())
+    assert contract.errors.len() == 2
+    assert contract.errors[0].status == 410 && contract.errors[1].status == 404
+}
+
+test "types, errors and services with one name are refused at each place" {
+    let types = refusals("namespace a\n${with_row("x: b.Row")}\nnamespace b\n@derive(std.Json) struct Row { n: u8 }")
+    assert types.len() == 2 && types[0].contains("`Row` is declared more than once")
+    let errors = refusals(two_gones())
+    assert errors.len() == 2
+    assert errors[0].starts_with("2:8 ") && errors[0].contains("`Gone` is declared more than once")
+    assert errors[1].starts_with("6:8 ")
+}
+
+test "a name TypeScript cannot declare is refused" {
+    for name in ["string", "keyof", "eval"] {
+        let found = refusals("${with_row("a: $name")}\n@derive(std.Json) struct $name { n: u8 }")
+        assert found.len() == 1 && found[0].contains("`$name` cannot be declared")
+    }
+}
+
+test "a default over several lines ends where the next field starts" {
+    let text = with_row("a: str = QQQ\n  b: no field\n}\nQQQ\n    b: u8 = 1 +\n  2\n    pub c: bool\n    @std.Json(rename: \"e\") d: u8")
+    let contract = contract_of(text.replace("QQQ", "\"\"\""))
+    assert contract.diagnostics.is_empty()
+    let .Struct { fields } = contract.types[0].shape else { assert false; return }
+    let names: Vec<str> = [f.name.clone() for f in fields]
+    assert std.text.join(names, ",") == "a,b,c,d"
+}
+
+/// A list of lists of `u8`, `depth` deep.
+priv fn nested_list(depth: u64) -> str {
+    let opened = ""
+    let closed = ""
+    for _ in 0..depth {
+        opened.push("Vec<")
+        closed.push(">")
+    }
+    "${opened}u8$closed"
+}
+
+test "a type nested too deep is refused once" {
+    assert refusals(with_row("a: ${nested_list(31)}")).is_empty()
+    assert_refused(with_row("a: ${nested_list(32)}"), "2:145", "deeper than 32 levels")
+    assert_refused(with_row("a: ${nested_list(20000)}"), "2:529", "exceeds maximum parser depth")
+    let unused = "${with_row("a: u8")}\nstruct Deep { a: ${nested_list(40)} }"
+    assert refusals(unused).is_empty()
+}
+
+test "a file Blood's parser refuses is one diagnostic at its place" {
+    assert_refused("fn broken() {\n    let a = (1", "2:13", "unclosed delimiter")
+    assert_refused("struct Row { a: u8", "1:12", "unclosed delimiter")
+    assert_refused("enum Row { A", "1:10", "unclosed delimiter")
+    assert_refused("service Api { fn a()", "1:13", "unclosed delimiter")
+    assert_refused("@derive(std.Json", "1:8", "unclosed delimiter")
+    assert_refused("fn a() -> str { \"open }", "1:17", "string")
+    assert_refused("${with_row("a: u8")}\nmodule b", "8:1", "module")
+    assert_refused(with_operation("@http.get(path: \"/a\")\nfn a() -> u8\n@http.get(path: \"/b\")\nfn a() -> u8"), "6:4", "duplicate member `a`")
+}
+
+test "a refused file does not make its names look missing" {
+    let files: Vec<SourceFile> = [SourceFile { path: "a.blood", text: with_row("a: Part") }, SourceFile { path: "b.blood", text: "@derive(std.Json) struct Part { n: u8 }\nstruct" }]
+    let found = extract(files).diagnostics
+    assert found.len() == 1 && found[0].code == "syntax" && found[0].span.file == 1
+}
+
+test "code around the declarations does not change them" {
+    let text = "const A: str = \"} {\"\nfn f() -> u8 { if '{' == 'x' { 1 } else { 2 } }\ntest \"struct X {\" { assert true }\n${with_row("a: u8")}"
+    let contract = contract_of(text)
+    assert contract.diagnostics.is_empty() && contract.types.len() == 1 && contract.services.len() == 1
+}
+
+test "a brace in an interpolation hides no declaration" {
+    let between = "fn opens(s: str) -> str { \"$${s.replace(\"{\", \"\")}\" }\n@derive(std.Json) struct Row { own: u8 }\nfn closes(s: str) -> str { \"$${s.replace(\"}\", \"\")}\" }\n"
+    let service = "@derive(http.Api) service Api { @http.get(path: \"/a\") fn a() -> Row }"
+    assert field_of("@derive(std.Json) struct Row { root: u8 }\nnamespace a\n$between$service", "Row") == "own"
+    assert refusals("fn opens(s: str) -> str { \"$${s.replace(\"{\", \"\")}\" }").is_empty()
+}
+
+test "a struct outside the contract may have any field" {
+    for field in ["hits: Map<str, u64> = Map.new<str, u64>()", "run: Option<fn(u64) -> u64>", "less: bool = 1 < 2, more: u8", "run: Vec<(str, |u64| -> bool)>"] {
+        let contract = contract_of("${with_row("a: u8")}\nstruct Own { $field }")
+        assert contract.diagnostics.is_empty() && contract.types.len() == 1
+    }
+}
+
+test "a name in an attribute keeps its place, and a literal its meaning" {
+    assert_refused(with_operation("@http.get(status: 0x258, path: \"/a\")\nfn a() -> Row"), "3:11", "from 200 to 399")
+    let contract = contract_of(with_operation("@http.get(path: r\"/a\", status: 0xC9u16)\nfn a() -> Row"))
+    assert contract.diagnostics.is_empty()
+    assert contract.services[0].methods[0].path == "/a" && contract.services[0].methods[0].status == 201
+    assert_refused(with_operation("@http.get(path: \"/$${ROOT}\")\nfn a() -> Row"), "3:11", "`path` must be a plain string")
+    assert_refused(with_operation("@http.get(\"/a\")\nfn a() -> Row"), "3:11", "route key `\"/a\"`")
+}
+
+test "a name keeps its own place when an attribute spells it too" {
+    let contract = contract_of(with_row("@std.Json(rename: \"x\") rename: u8"))
+    let .Struct { fields } = contract.types[0].shape else { assert false; return }
+    assert fields[0].span.column == 37 && fields[0].span.length == 6
+    assert_refused(with_operation("@http.get(summary: path, path: ROOT)\nfn a() -> Row"), "3:26", "`path` must be a plain string")
+}
+
+test "a struct is transparent only when the source says so" {
+    let brand = "\nstruct Id { value: str }"
+    assert contract_of("${with_row("a: Id")}\n@derive(std.Json) @std.Json(transparent: true)$brand").types[0].shape is .Brand { .. }
+    assert contract_of("${with_row("a: Id")}\n@derive(std.Json) @std.Json(transparent: false)$brand").types[0].shape is .Struct { .. }
+    assert_refused("${with_row("a: Id")}\n@derive(std.Json) @std.Json(transparent: BARE)$brand", "8:29", "must be `true` or `false`")
+}
+
+test "an operation with type parameters is refused" {
+    assert_refused(with_operation("@http.get(path: \"/a\")\nfn a<T>() -> Row"), "4:4", "`a` has type parameters")
+}
+
+test "one struct as an answer and an error is refused for what it is" {
+    let text = with_operation("@http.get(path: \"/a\")\nfn a() -> Gone fails { Gone }").replace("struct Gone", "@derive(std.Json) struct Gone")
+    assert_refused(text, "6:26", "`Gone` is both an error and a type")
+}

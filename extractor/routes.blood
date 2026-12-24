@@ -1,0 +1,157 @@
+/// Routes and parameters: what a client puts in the path, the query and the body. The rules are
+/// those of `@derive(http.Api)`; what they leave open is refused.
+namespace contract
+
+pub struct Route { pub http_method: str, pub path: str, pub status: Option<u32> }
+
+priv fn wire_method(attr: str) -> str {
+    match attr {
+        "http.get" => "GET"
+        "http.post" => "POST"
+        "http.put" => "PUT"
+        "http.patch" => "PATCH"
+        _ => "DELETE"
+    }
+}
+
+/// The status of a good answer. From 400 on it could not be told from an error.
+priv fn Lowering.success_status(mut l: Lowering, arg: AttrArg) -> Option<u32> {
+    let status = status_number(arg.value)
+    if arg.kind == .Number && status is .Some(n) && n >= 200 && n < 400 { return status }
+    l.refuse("unsupported_attribute", "`status` must be one number from 200 to 399 here", arg.span)
+    .None
+}
+
+pub fn Lowering.route(mut l: Lowering, op: Operation) -> Option<Route> {
+    let found: Option<Route> = .None
+    for a in op.attrs {
+        match a.name {
+            "http.request" | "http.body" => {}
+            "http.get" | "http.post" | "http.put" | "http.patch" | "http.delete" => {
+                let route = Route { http_method: wire_method(a.name), path: "", status: .None }
+                for arg in a.args {
+                    match arg.key {
+                        "path" => { route.path = l.text_value(arg)? }
+                        "status" => { route.status = .Some(l.success_status(arg)?) }
+                        "summary" | "public" | "max_body" | "body_plan" => {}
+                        _ => {
+                            l.refuse("unsupported_attribute", "route key `${arg.key}` is not supported in a contract", arg.span)
+                            return .None
+                        }
+                    }
+                }
+                found = .Some(route)
+            }
+            _ => {
+                l.refuse("unsupported_attribute", "`@${a.name}` is not supported in a contract", a.span)
+                return .None
+            }
+        }
+    }
+    if found.is_none() { l.refuse("unsupported_attribute", "`${op.name}` has no route attribute", op.span) }
+    found
+}
+
+/// `prefix` and `path` as pkg/http joins them: one slash at the end of the prefix goes, and the path
+/// `/` adds nothing.
+pub fn join_path(prefix: str, path: str) -> str {
+    if prefix.is_empty() || prefix == "/" { return path.clone() }
+    let base = if prefix.ends_with("/") && !prefix.ends_with("//") { prefix[0..prefix.len() - 1].clone() } else { prefix.clone() }
+    if path == "/" { base } else { "$base$path" }
+}
+
+/// Whether `fetch` sends `segment` as it is and Blood serves it. The Blood router compares the raw
+/// bytes, so a segment `fetch` encodes (`é`) or folds away (`..`, also as `%2e%2E`) never matches,
+/// and `/%41` is another route than `/A`. pkg/http answers 400 to `%2F` and to a `%` without two digits.
+priv fn is_url_text(segment: str) -> bool {
+    let dots = segment.replace("%2e", ".").replace("%2E", ".")
+    if dots == "." || dots == ".." { return false }
+    for i in 0..segment.len() {
+        let c = segment.byte(i)
+        if c == '%' {
+            if i + 2 >= segment.len() || !std.text.is_ascii_hexdigit(segment.byte(i + 1)) || !std.text.is_ascii_hexdigit(segment.byte(i + 2)) { return false }
+            if segment.byte(i + 1) == '2' && (segment.byte(i + 2) == 'F' || segment.byte(i + 2) == 'f') { return false }
+            continue
+        }
+        let is_word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        let is_mark = match c {
+            '-' | '.' | '_' | '~' | '!' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | '=' | ':' | '@' => true
+            _ => false
+        }
+        if !is_word && !is_mark { return false }
+    }
+    true
+}
+
+/// A path the client can fill in: every segment is literal text or one whole `{name}`. Blood serves
+/// a path that starts with `//`, but Bun's `fetch` sends `/a` for `//a`, which is another route.
+pub fn is_plain_path(path: str) -> bool {
+    for segment in path.split("/") {
+        if segment.starts_with("*") { return false }
+        let is_param = segment.starts_with("{") && segment.ends_with("}")
+        if !is_param && !is_url_text(segment) { return false }
+    }
+    path.starts_with("/") && !path.starts_with("//")
+}
+
+/// Whether `op` binds the parameter `name` with the attribute `attr`.
+priv fn binds(op: Operation, attr: str, name: str) -> bool {
+    for a in op.attrs {
+        if a.name != attr { continue }
+        for arg in a.args { if arg.key == name { return true } }
+    }
+    false
+}
+
+/// Why the text of an enum in a path or a query is not its JSON value, or nothing when it is.
+/// `http.ParamValue` reads the variant's name and knows nothing of `@std.Json`.
+priv fn enum_param_problem(d: Declaration, variants: Vec<WrittenVariant>) -> Option<str> {
+    if find_attr(d.attrs, "std.Json").is_some() { return .Some("`@std.Json` changes its JSON, and http.ParamValue reads the plain variant name") }
+    for v in variants {
+        if v.positional || v.fields.len() > 0 { return .Some("variant `${v.name}` holds data") }
+        if find_attr(v.attrs, "std.Json").is_some() || find_attr(v.attrs, "http.ParamValue").is_some() {
+            return .Some("variant `${v.name}` is spelled differently in JSON and in a path or a query")
+        }
+    }
+    .None
+}
+
+/// Why a value of the written type `t` cannot stand in a path or a query, or nothing when it can.
+priv fn Lowering.param_problem(l: Lowering, namespace_name: str, t: WrittenType) -> Option<str> {
+    if t.name == "f64" { return .Some("http.ParamValue has no `f64`") }
+    if is_scalar(t.name) { return .None }
+    let .One { index } = find_name(l.names, namespace_name, t.name) else { return .Some("it is not one value") }
+    let d = l.declarations[index]
+    if d.body is .Struct { .. } && !is_transparent(d) { return .Some("it is an object in JSON") }
+    // A hand-written impl may read any text, and the extractor does not read function bodies.
+    if !derives(d, "http.ParamValue") { return .Some("it has no `@derive(http.ParamValue)`, so its text is not known") }
+    if d.body is .Enum { variants } { enum_param_problem(d, variants) } else { .None }
+}
+
+/// The parameters a client sends. `@http.request` ones are the server's own.
+pub fn Lowering.params(mut l: Lowering, namespace_name: str, op: Operation, route: Route) -> Option<Vec<Param>> {
+    let out: Vec<Param> = []
+    let sends_body = route.http_method != "GET" && route.http_method != "DELETE"
+    for p in op.params {
+        if binds(op, "http.request", p.name) { continue }
+        let item = l.type_ref(namespace_name, p.r#type)?
+        let is_body = binds(op, "http.body", p.name)
+        let in_path = !is_body && route.path.contains("{${p.name}}")
+        let place: ParamPlace = if in_path { .Path } else if sends_body || is_body { .Body } else { .Query }
+        if place == .Body && route.http_method == "GET" {
+            l.refuse("unsupported_attribute", "`@http.body(${p.name})` on a GET cannot be called: fetch sends no body with GET", p.span)
+            return .None
+        }
+        if place != .Body {
+            // A query holds an option or a list by leaving the key out or repeating it.
+            let holds_item = place == .Query && (item.kind == .Option || item.kind == .List)
+            let value = if holds_item { p.r#type.args[0].clone() } else { p.r#type.clone() }
+            if l.param_problem(namespace_name, value) is .Some(why) {
+                l.refuse("unsupported_type", "`${value.name}` cannot be sent in a path or a query: $why", value.span)
+                return .None
+            }
+        }
+        out.push(Param { name: p.name.clone(), place, r#type: item, span: p.span, type_span: p.r#type.span })
+    }
+    .Some(out)
+}

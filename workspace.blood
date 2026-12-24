@@ -1,0 +1,11 @@
+/// `server` is the example API; `wire-types` holds every form a contract may have, for the tests;
+/// `extractor` turns Blood source into the contract IR, and `cli` is the program the mapper runs.
+Workspace {
+    members: ["examples/server", "test/wire-types", "extractor", "cli"]
+    toolchain: "0.0.22"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

@@ -1,0 +1,78 @@
+/// The numeric facts the vendored lexer asks for: suffixes, radixes and the largest magnitude.
+/// The compiler keeps them in `blood.codec`. Upstream: anomalyco/blood, MIT, see vendor/LICENSE.
+namespace contract.blood_codec
+
+pub const IDENT_MAX: u64 = 128
+
+/// A numeric type as a literal suffix spells it.
+@derive(Copy)
+pub struct ScalarRow {
+    pub bits: u8
+    pub signed: bool
+    pub float: bool
+}
+
+pub fn scalar_row(kind: std.meta.Scalar) -> ScalarRow {
+    match kind {
+        std.meta.Scalar.U8 => ScalarRow { bits: 8, signed: false, float: false }
+        std.meta.Scalar.U16 => ScalarRow { bits: 16, signed: false, float: false }
+        std.meta.Scalar.U32 => ScalarRow { bits: 32, signed: false, float: false }
+        std.meta.Scalar.U64 => ScalarRow { bits: 64, signed: false, float: false }
+        std.meta.Scalar.I8 => ScalarRow { bits: 8, signed: true, float: false }
+        std.meta.Scalar.I16 => ScalarRow { bits: 16, signed: true, float: false }
+        std.meta.Scalar.I32 => ScalarRow { bits: 32, signed: true, float: false }
+        std.meta.Scalar.I64 => ScalarRow { bits: 64, signed: true, float: false }
+        std.meta.Scalar.F16 => ScalarRow { bits: 16, signed: false, float: true }
+        std.meta.Scalar.F32 => ScalarRow { bits: 32, signed: false, float: true }
+        std.meta.Scalar.F64 => ScalarRow { bits: 64, signed: false, float: true }
+        std.meta.Scalar.Bool => ScalarRow { bits: 1, signed: false, float: false }
+    }
+}
+
+pub fn scalar_spelled(spell: str) -> Option<std.meta.Scalar> {
+    match spell {
+        "u8" => .Some(std.meta.Scalar.U8)
+        "u16" => .Some(std.meta.Scalar.U16)
+        "u32" => .Some(std.meta.Scalar.U32)
+        "u64" => .Some(std.meta.Scalar.U64)
+        "i8" => .Some(std.meta.Scalar.I8)
+        "i16" => .Some(std.meta.Scalar.I16)
+        "i32" => .Some(std.meta.Scalar.I32)
+        "i64" => .Some(std.meta.Scalar.I64)
+        "f16" => .Some(std.meta.Scalar.F16)
+        "f32" => .Some(std.meta.Scalar.F32)
+        "f64" => .Some(std.meta.Scalar.F64)
+        _ => .None
+    }
+}
+
+/// The scalar a literal's suffix names. In a hex literal `f16`, `f32` and `f64` are digits.
+pub fn numeric_suffix_bytes(spell: [u8], lo: u64, hi: u64, hex: bool) -> Option<std.meta.Scalar> {
+    if lo > hi || hi > spell.len() { return .None }
+    let suffix = std.bytes.to_str(spell[lo..hi]) ?? ""
+    let kind = scalar_spelled(suffix)
+    if hex && kind is .Some(k) && scalar_row(k).float { return .None }
+    kind
+}
+
+/// The base after a leading `0`, or `0` for a decimal number.
+pub fn integer_radix(prefix: u8) -> u8 {
+    match prefix {
+        'x' | 'X' => 16
+        'o' | 'O' => 8
+        'b' | 'B' => 2
+        _ => 0
+    }
+}
+
+/// The largest magnitude an integer with `suffix` holds; `None` for a float suffix and for a
+/// negative unsigned literal.
+pub fn integer_magnitude_limit(suffix: str, negative: bool) -> Option<u64> {
+    if suffix.is_empty() { return .Some(if negative { 1u64 << 63 } else { std.u64.MAX }) }
+    let .Some(kind) = scalar_spelled(suffix) else { return .None }
+    let row = scalar_row(kind)
+    let bits = row.bits.to_u64()
+    if row.float || (negative && !row.signed) { return .None }
+    if !row.signed { return .Some(std.u64.MAX >> (64 - bits)) }
+    .Some((1u64 << (bits - 1)) - (if negative { 0u64 } else { 1u64 }))
+}

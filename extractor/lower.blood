@@ -1,0 +1,327 @@
+/// From declarations to the contract IR: finds what each service reaches, across the files of the
+/// package. What the contract cannot say exactly becomes a diagnostic that names it, and the field
+/// or method that needs it is left out; nothing is widened.
+namespace contract
+
+pub struct Lowering {
+    pub declarations: Vec<Declaration>,
+    /// Indices of declarations by full name.
+    pub names: Map<str, Vec<u64>>,
+    pub statuses: Vec<StatusImpl>,
+    pub types: Vec<TypeDecl>,
+    pub errors: Vec<ErrorDecl>,
+    /// Where the error of a declaration stands in `errors`. Its short name would not do: two
+    /// namespaces may each have a `Gone`.
+    pub error_at: Map<u64, u64>,
+    /// Indices of declarations that are reached and still have to be read.
+    pub pending: Vec<u64>,
+    pub reached: Set<u64>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn is_scalar(name: str) -> bool {
+    match name {
+        "str" | "bool" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f64" => true
+        _ => false
+    }
+}
+
+pub fn Lowering.refuse(mut l: Lowering, code: str, message: str, span: Span) {
+    l.diagnostics.push(Diagnostic { code: code.clone(), message: message.clone(), span })
+}
+
+pub fn derives(d: Declaration, name: str) -> bool {
+    for a in d.attrs {
+        if a.name != "derive" { continue }
+        for arg in a.args { if arg.key == name { return true } }
+    }
+    false
+}
+
+/// The `TypeRef` for a type as written, or nothing after a diagnostic.
+pub fn Lowering.type_ref(mut l: Lowering, namespace_name: str, t: WrittenType) -> Option<TypeRef> {
+    if is_scalar(t.name) && t.args.is_empty() { return .Some(TypeRef { kind: .Scalar, name: t.name.clone() }) }
+    if t.name.is_empty() {
+        l.refuse("unsupported_type", "a type nested deeper than $MAX_TYPE_DEPTH levels is not supported", t.span)
+        return .None
+    }
+    match find_name(l.names, namespace_name, t.name) {
+        .One { index } => l.named_ref(index, t)
+        .Missing => l.container_ref(namespace_name, t)
+        .Ambiguous => {
+            l.refuse("unsupported_type", "`${t.name}` can mean more than one declaration here", t.span)
+            .None
+        }
+    }
+}
+
+/// `Option<T>` or `Vec<T>` of the standard library.
+priv fn Lowering.container_ref(mut l: Lowering, namespace_name: str, t: WrittenType) -> Option<TypeRef> {
+    let is_option = t.name == "Option" || t.name == "std.Option"
+    if t.args.len() != 1 || !(is_option || t.name == "Vec" || t.name == "std.Vec") {
+        l.refuse("unsupported_type", "`${t.name}` has no TypeScript mapping: it is not a scalar, `Option`, `Vec`, or a type of this package", t.span)
+        return .None
+    }
+    let item = l.type_ref(namespace_name, t.args[0])?
+    if is_option && item.kind == .Option {
+        l.refuse("unsupported_type", "`Option<Option<..>>` is not supported: std.Json writes both `.None` and `.Some(.None)` as null", t.span)
+        return .None
+    }
+    .Some(TypeRef { kind: if is_option { .Option } else { .List }, items: [item] })
+}
+
+/// The struct or enum at `i`, which joins the contract.
+priv fn Lowering.named_ref(mut l: Lowering, i: u64, t: WrittenType) -> Option<TypeRef> {
+    let d = l.declarations[i].clone()
+    if d.generic || d.name.contains(".") || (d.body is .Alias | .Service { .. }) {
+        l.refuse("unsupported_type", "`${t.name}` has no TypeScript mapping: only a plain struct or enum can be part of a contract", t.span)
+        return .None
+    }
+    if !derives(d, "std.Json") {
+        l.refuse("unsupported_type", "`${t.name}` has no `@derive(std.Json)`, so its JSON shape is not known", t.span)
+        return .None
+    }
+    if l.reached.insert(i) { l.pending.push(i) }
+    .Some(TypeRef { kind: .Named, name: d.name.clone() })
+}
+
+/// The value of `key` in the `@std.Json(..)` attributes. Keys outside `known` are refused.
+priv fn Lowering.json_attrs(mut l: Lowering, attrs: Vec<Attr>, known: str) -> Option<AttrArg> {
+    let found: Option<AttrArg> = .None
+    for a in attrs {
+        if a.name != "std.Json" { continue }
+        for arg in a.args {
+            if arg.key == known {
+                found = .Some(arg.clone())
+            } else {
+                l.refuse("unsupported_attribute", "`@std.Json(${arg.key})` is not supported in a contract", arg.span)
+            }
+        }
+    }
+    found
+}
+
+/// The text of a `key: "text"` argument, or nothing after a diagnostic.
+pub fn Lowering.text_value(mut l: Lowering, arg: AttrArg) -> Option<str> {
+    if arg.kind == .Text { return .Some(arg.value.clone()) }
+    l.refuse("unsupported_attribute", "`${arg.key}` must be a plain string here", arg.span)
+    .None
+}
+
+priv fn Lowering.wire_name(mut l: Lowering, attrs: Vec<Attr>, name: str) -> str {
+    let .Some(rename) = l.json_attrs(attrs, "rename") else { return name.clone() }
+    l.text_value(rename) ?? name.clone()
+}
+
+priv fn Lowering.fields(mut l: Lowering, namespace_name: str, written: Vec<WrittenField>) -> Vec<Field> {
+    let out: Vec<Field> = []
+    for f in written {
+        let wire = l.wire_name(f.attrs, f.name)
+        let .Some(item) = l.type_ref(namespace_name, f.r#type) else { continue }
+        out.push(Field { name: f.name.clone(), wire, r#type: item, span: f.span, type_span: f.r#type.span })
+    }
+    out
+}
+
+/// Whether the struct is its one field on the wire.
+pub fn is_transparent(d: Declaration) -> bool {
+    for a in d.attrs {
+        if a.name != "std.Json" { continue }
+        for arg in a.args { if arg.key == "transparent" && (arg.kind == .Flag || arg.value == "true") { return true } }
+    }
+    false
+}
+
+priv fn Lowering.struct_shape(mut l: Lowering, d: Declaration, written: Vec<WrittenField>) -> Option<Shape> {
+    if l.json_attrs(d.attrs, "transparent") is .Some(arg) && arg.kind != .Flag && arg.value != "true" && arg.value != "false" {
+        l.refuse("unsupported_attribute", "`transparent` must be `true` or `false` here", arg.span)
+        return .None
+    }
+    let fields = l.fields(d.namespace_name, written)
+    if is_transparent(d) {
+        if fields.len() != 1 { return .None }
+        if fields[0].r#type.kind != .Scalar {
+            l.refuse("unsupported_type", "`${d.name}` is transparent over something else than a scalar", fields[0].type_span)
+            return .None
+        }
+        return .Some(.Brand { inner: fields[0].r#type.clone(), inner_span: fields[0].type_span })
+    }
+    .Some(.Struct { fields })
+}
+
+priv fn Lowering.enum_shape(mut l: Lowering, d: Declaration, written: Vec<WrittenVariant>) -> Shape {
+    let tag = ""
+    if l.json_attrs(d.attrs, "tag") is .Some(arg) { tag = l.text_value(arg) ?? "" }
+    let variants: Vec<Variant> = []
+    for v in written {
+        if v.positional {
+            l.refuse("unsupported_type", "variant `${v.name}` has fields without a name; std.Json keys them \"0\", \"1\"", v.span)
+            continue
+        }
+        let wire = l.wire_name(v.attrs, v.name)
+        let fields = l.fields(d.namespace_name, v.fields)
+        variants.push(Variant { name: v.name.clone(), wire, fields, span: v.span })
+    }
+    .Enum { tag, variants }
+}
+
+/// Reads every type that is reached, and what those reach in turn.
+priv fn Lowering.drain(mut l: Lowering) {
+    while l.pending.len() > 0 {
+        let i = l.pending.pop() ?? return
+        let d = l.declarations[i].clone()
+        let shape: Option<Shape> = match d.body {
+            .Struct { fields } => l.struct_shape(d, fields)
+            .Enum { variants } => .Some(l.enum_shape(d, variants))
+            _ => .None
+        }
+        if shape is .Some(s) { l.types.push(TypeDecl { name: d.name.clone(), span: d.span, shape: s.clone() }) }
+    }
+}
+
+/// Checks that a client can tell the error apart on the wire, and adds it to the contract.
+priv fn Lowering.error_ref(mut l: Lowering, namespace_name: str, t: WrittenType) -> Option<ErrorDecl> {
+    let .One { index: i } = find_name(l.names, namespace_name, t.name) else {
+        l.refuse("unsupported_error", "error `${t.name}` is not one type of this package", t.span)
+        return .None
+    }
+    if l.error_at.lookup(i) is .Some(at) { return .Some(l.errors[at].clone()) }
+    let d = l.declarations[i].clone()
+    let .Struct { fields } = d.body else {
+        l.refuse("unsupported_error", "error `${t.name}` must be a struct with one status", t.span)
+        return .None
+    }
+    let status: Option<u32> = .None
+    for s in l.statuses {
+        if find_name(l.names, s.namespace_name, s.error_name) is .One { index } && index == i { status = s.status }
+    }
+    let .Some(code) = status else {
+        l.refuse("unsupported_error", "error `${t.name}` needs an `impl http.Status` whose body is one number", t.span)
+        return .None
+    }
+    let key = ""
+    for f in fields { if f.name == "message_key" { key = f.default_text.clone() ?? "" } }
+    if key.is_empty() || code < 400 {
+        l.refuse("unsupported_error", "error `${t.name}` needs a status from 400 and a `message_key` with a literal default", t.span)
+        return .None
+    }
+    if code == 400 || code == 422 {
+        l.refuse("unsupported_error", "error `${t.name}` has status $code, which pkg/http itself answers for input it cannot read", t.span)
+        return .None
+    }
+    let made = ErrorDecl { name: d.name.clone(), status: code, message_key: key, span: d.span }
+    l.error_at.insert(i, l.errors.len())
+    l.errors.push(made.clone())
+    .Some(made)
+}
+
+priv fn Lowering.method(mut l: Lowering, namespace_name: str, prefix: str, op: Operation) -> Option<Method> {
+    if op.generic {
+        l.refuse("unsupported_type", "`${op.name}` has type parameters, which a contract cannot hold", op.span)
+        return .None
+    }
+    let route = l.route(op)?
+    let path = join_path(prefix, route.path)
+    if !is_plain_path(path) {
+        l.refuse("unsupported_attribute", "path `$path` is not supported: a segment is one `{name}`, or text a URL holds as it is", op.span)
+        return .None
+    }
+    let params = l.params(namespace_name, op, route)?
+    let output = TypeRef { kind: .Unit }
+    let output_span = op.span
+    if op.output is .Some(t) && t.name != "()" {
+        output = l.type_ref(namespace_name, t)?
+        output_span = t.span
+        let is_bytes = output.kind == .List && output.items[0].name == "u8"
+        if is_bytes || output.name == "str" {
+            l.refuse("unsupported_type", "`${op.name}` answers plain text or bytes; a contract method answers JSON", t.span)
+            return .None
+        }
+    }
+    let errors: Vec<ErrorRef> = []
+    let used: Map<u32, str> = Map.new()
+    for t in op.fails {
+        let e = l.error_ref(namespace_name, t)?
+        if used.lookup(e.status) is .Some(other) {
+            l.refuse("unsupported_error", "`${e.name}` and `$other` are both ${e.status}, and the answer holds nothing else to tell them apart", t.span)
+            return .None
+        }
+        used.insert(e.status, e.name.clone())
+        errors.push(ErrorRef { name: e.name.clone(), span: t.span })
+    }
+    let status: u32 = route.status ?? (if output.kind == .Unit { 204 } else { 200 })
+    .Some(Method { name: op.name.clone(), http_method: route.http_method.clone(), path, status, params, output, output_span, errors, span: op.span })
+}
+
+priv fn Lowering.service(mut l: Lowering, d: Declaration, operations: Vec<Operation>) -> Service {
+    if d.generic || d.name.contains(".") { l.refuse("unsupported_type", "service `${d.name}` is not supported: it needs a plain name without type parameters", d.span) }
+    let prefix = ""
+    if find_attr(d.attrs, "http.api") is .Some(a) {
+        for arg in a.args {
+            if arg.key == "prefix" { prefix = l.text_value(arg) ?? "" }
+            if arg.key != "prefix" && arg.key != "summary" { l.refuse("unsupported_attribute", "`@http.api(${arg.key})` is not supported in a contract", arg.span) }
+        }
+    }
+    let methods: Vec<Method> = []
+    for op in operations {
+        if l.method(d.namespace_name, prefix, op) is .Some(m) { methods.push(m.clone()) }
+    }
+    Service { name: d.name.clone(), methods, span: d.span }
+}
+
+/// Everything a contract declares becomes an export of one TypeScript module graph, and the name of
+/// an error is also its `_tag`. So each name stands for one declaration, and each place is reported.
+priv fn Lowering.refuse_names(mut l: Lowering, services: Vec<Service>) {
+    let declared: Vec<(str, Span)> = [(e.name.clone(), e.span) for e in l.errors]
+    for i in 0..l.types.len() {
+        let (name, span) = (l.types[i].name.clone(), l.types[i].span)
+        if [e.span for e in l.errors].contains(span) {
+            l.refuse("unsupported_type", "`$name` is both an error and a type in this contract; the client gives an error `_tag`, `status` and `messageKey` and an answer its fields, so each needs its own struct", span)
+        } else {
+            declared.push((name, span))
+        }
+    }
+    for s in services { declared.push((s.name.clone(), s.span)) }
+    let count: Map<str, u64> = Map.new()
+    for (name, _) in declared { count.insert(name.clone(), (count.lookup(name) ?? 0) + 1) }
+    for (name, span) in declared {
+        if is_reserved_name(name) { l.refuse("unsupported_type", "`$name` cannot be declared in TypeScript or is used by the mapper; it needs another name", span) }
+        if (count.lookup(name) ?? 0) > 1 {
+            l.refuse("unsupported_type", "`$name` is declared more than once in this contract; types, errors and services share one set of names", span)
+        }
+    }
+}
+
+/// The contract of one package.
+pub fn extract(files: Vec<SourceFile>) -> Contract {
+    let l = Lowering { declarations: [], names: Map.new(), statuses: [], types: [], errors: [], error_at: Map.new(), pending: [], reached: Set.new(), diagnostics: [] }
+    let paths: Vec<str> = []
+    let refused: Vec<Diagnostic> = []
+    for i in 0..files.len() {
+        paths.push(files[i].path.clone())
+        let parsed = try { read_source(files[i].text, i.to_u32())? } catch {
+            Refused { diagnostic } => { refused.push(diagnostic); continue }
+        }
+        l.declarations.append_move(std.mem.take(mut parsed.declarations))
+        l.statuses.append_move(std.mem.take(mut parsed.statuses))
+    }
+    l.names = index_names(l.declarations)
+    let services: Vec<Service> = []
+    for i in 0..l.declarations.len() {
+        let d = l.declarations[i].clone()
+        if d.body is .Service { operations } && derives(d, "http.Api") { services.push(l.service(d, operations)) }
+    }
+    l.drain()
+    l.refuse_names(services)
+    l.types.sort_by { a, b => a.name.cmp(b.name) }
+    l.errors.sort_by { a, b => a.name.cmp(b.name) }
+    Contract {
+        version: IR_VERSION,
+        files: paths,
+        types: std.mem.take(mut l.types),
+        errors: std.mem.take(mut l.errors),
+        services,
+        // Without the names of a refused file, every other complaint may be about something that is there.
+        diagnostics: if refused.is_empty() { std.mem.take(mut l.diagnostics) } else { refused },
+    }
+}

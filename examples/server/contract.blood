@@ -1,0 +1,58 @@
+/// Wire types of the alarm case API. They live apart from the service, so the mapper has to
+/// follow a type into another file of the package.
+namespace alarm_cases
+
+@derive(std.Json, http.ParamValue, Eq, Show)
+@std.Json(transparent: true)
+pub struct AlarmCaseId { pub value: str }
+
+@derive(std.Json, http.ParamValue, Eq, Show)
+@std.Json(transparent: true)
+pub struct TenantId { pub value: str }
+
+@derive(std.Json, http.ParamValue, Eq, Show)
+@std.Json(transparent: true)
+pub struct AssetId { pub value: str }
+
+/// Milliseconds since 1970-01-01 UTC.
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(transparent: true)
+pub struct Timestamp { pub epoch_ms: u64 }
+
+@derive(std.Json, http.ParamValue, Copy, Eq, Show)
+pub enum CaseStatus { Open, Assigned, Resolved }
+
+/// One step in the history of a case.
+@derive(std.Json, Eq, Show)
+@std.Json(tag: "kind")
+pub enum CaseEvent {
+    Opened { at: Timestamp }
+    Assigned { at: Timestamp, assignee: str }
+    Resolved { at: Timestamp, cause: Option<str> }
+}
+
+@derive(std.Json, Eq, Show)
+pub struct AlarmCase {
+    pub id: AlarmCaseId,
+    pub tenant_id: TenantId,
+    pub asset_id: AssetId,
+    /// The kind of alarm; `type` is a Blood keyword, so the source needs a raw identifier.
+    pub r#type: str,
+    pub status: CaseStatus,
+    pub assignee: Option<str>,
+    pub opened_at: Timestamp,
+    /// Lifetime energy counter, which can pass 2^53.
+    pub lost_energy_kwh: u64,
+    pub priority: u8,
+    pub tags: Vec<str>,
+    pub history: Vec<CaseEvent>,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct AssignAlarmCase {
+    pub assignee: str,
+    pub at: Timestamp,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct HealthReport { pub ready: bool }

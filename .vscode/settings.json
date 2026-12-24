@@ -1,0 +1,8 @@
+{
+  // The TypeScript 7 language server. `tsdk.path` applies once you pick the workspace version.
+  "js/ts.experimental.useTsgo": true,
+  "js/ts.tsdk.path": "./node_modules/tsrs/tsdk",
+  // Lets it start the content mapper; the editor's form of `--runExternalCode`. Only in a trusted workspace.
+  "js/ts.contentMappers.enabled": true,
+  "files.associations": { "*.blood": "blood" }
+}

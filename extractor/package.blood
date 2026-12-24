@@ -1,0 +1,7 @@
+/// Reads the source of a Blood package and gives its HTTP contract as data: the types, errors and
+/// endpoints of every `@derive(http.Api)` service, each with its position in the source.
+/// It needs no access: no files, no network.
+Package {
+    name: "contract"
+    version: "0.1.0"
+}

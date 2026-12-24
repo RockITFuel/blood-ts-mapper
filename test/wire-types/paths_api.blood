@@ -1,0 +1,68 @@
+/// The ways a prefix and a path can meet. Each service answers its own paths, and the tests hold the
+/// extractor to what `contract()` says about them.
+namespace wire_types.paths
+
+@derive(http.Api)
+pub service NoPrefixApi {
+    @http.get(path: "/") fn root() -> bool
+    @http.get(path: "/items") fn items() -> bool
+    @http.get(path: "/items/") fn items_slash() -> bool
+    @http.get(path: "/A-z0.9_~!&'()+,;=:@") fn symbols() -> bool
+}
+
+@derive(http.Api)
+@http.api(prefix: "/")
+pub service SlashPrefixApi {
+    @http.get(path: "/") fn root() -> bool
+    @http.get(path: "/items") fn items() -> bool
+}
+
+@derive(http.Api)
+@http.api(prefix: "/v1")
+pub service PlainPrefixApi {
+    @http.get(path: "/") fn root() -> bool
+    @http.get(path: "/items/") fn items_slash() -> bool
+}
+
+@derive(http.Api)
+@http.api(prefix: "/v2/")
+pub service TrailingSlashApi {
+    @http.get(path: "/") fn root() -> bool
+    @http.get(path: "/items") fn items() -> bool
+    @http.get(path: "//double") fn double() -> bool
+}
+
+@derive(http.Api)
+@http.api(prefix: "/v3//")
+pub service TwoSlashesApi {
+    @http.get(path: "/") fn root() -> bool
+    @http.get(path: "/items") fn items() -> bool
+}
+
+pub layer NoPrefixApi.Fixed: NoPrefixApi {
+    fn root() -> bool { true }
+    fn items() -> bool { true }
+    fn items_slash() -> bool { true }
+    fn symbols() -> bool { true }
+}
+
+pub layer SlashPrefixApi.Fixed: SlashPrefixApi {
+    fn root() -> bool { true }
+    fn items() -> bool { true }
+}
+
+pub layer PlainPrefixApi.Fixed: PlainPrefixApi {
+    fn root() -> bool { true }
+    fn items_slash() -> bool { true }
+}
+
+pub layer TrailingSlashApi.Fixed: TrailingSlashApi {
+    fn root() -> bool { true }
+    fn items() -> bool { true }
+    fn double() -> bool { true }
+}
+
+pub layer TwoSlashesApi.Fixed: TwoSlashesApi {
+    fn root() -> bool { true }
+    fn items() -> bool { true }
+}

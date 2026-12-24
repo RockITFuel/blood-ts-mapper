@@ -1,0 +1,63 @@
+namespace alarm_cases
+
+/// The case the end-to-end test reads. Its energy counter is past 2^53, which a JavaScript number
+/// cannot hold exactly.
+pub fn demo_cases() -> Vec<AlarmCase> {
+    let opened = Timestamp { epoch_ms: 1_798_106_400_000 }
+    [
+        AlarmCase {
+            id: AlarmCaseId { value: "case-1" },
+            tenant_id: TenantId { value: "tenant-a" },
+            asset_id: AssetId { value: "pump-7" },
+            r#type: "pump_offline",
+            status: .Open,
+            assignee: .None,
+            opened_at: opened,
+            lost_energy_kwh: 9_007_199_254_740_993,
+            priority: 1,
+            tags: ["grid", "roof \"B\""],
+            history: [.Opened { at: opened }],
+        },
+        AlarmCase {
+            id: AlarmCaseId { value: "case-2" },
+            tenant_id: TenantId { value: "tenant-b" },
+            asset_id: AssetId { value: "door-1" },
+            r#type: "door_open",
+            status: .Resolved,
+            assignee: .Some("sam"),
+            opened_at: opened,
+            lost_energy_kwh: 0,
+            priority: 2,
+            tags: [],
+            history: [.Opened { at: opened }, .Resolved { at: opened, cause: .None }],
+        },
+    ]
+}
+
+/// One line per endpoint, as `@derive(http.Api)` itself understands the service. The TypeScript
+/// tests hold the extractor to it.
+pub fn contract_lines() -> str {
+    let out = ""
+    for e in AlarmCasesApi.contract().endpoints {
+        out.push("${e.operation}|${e.method.name()}|${e.path}|${e.status}|${e.response_type}|${std.text.join(e.errors, ",")}\n")
+    }
+    out
+}
+
+/// Serves on a free loopback port and prints it, so a test never has to guess one. With the
+/// argument `contract` it prints the contract instead.
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.App } {
+        if std.os.args().contains("contract") {
+            std.sys.Stdio.write_out(contract_lines())?
+            return
+        }
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let port = std.sys.Net.local_port(listener)?
+        std.sys.Stdio.write_out("listening on $port\n")?
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    }
+}

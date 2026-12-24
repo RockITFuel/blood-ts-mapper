@@ -1,0 +1,131 @@
+namespace contract.blood_parser
+
+@derive(Eq, contract.blood_parser.Tokens, Copy)
+pub enum Keyword {
+    @contract.blood_parser.Tokens(spell: "_") Wild
+    @contract.blood_parser.Tokens(spell: "namespace") Namespace
+    @contract.blood_parser.Tokens(spell: "priv") Priv
+    @contract.blood_parser.Tokens(spell: "fn") Fn
+    @contract.blood_parser.Tokens(spell: "struct") Struct
+    @contract.blood_parser.Tokens(spell: "enum") Enum
+    @contract.blood_parser.Tokens(spell: "const") Const
+    @contract.blood_parser.Tokens(spell: "test") Test
+    @contract.blood_parser.Tokens(spell: "requires") Requires
+    @contract.blood_parser.Tokens(spell: "ensures") Ensures
+    @contract.blood_parser.Tokens(spell: "view") View
+    @contract.blood_parser.Tokens(spell: "mut") Mut
+    @contract.blood_parser.Tokens(spell: "move") Move
+    @contract.blood_parser.Tokens(spell: "let") Let
+    @contract.blood_parser.Tokens(spell: "if") If
+    @contract.blood_parser.Tokens(spell: "else") Else
+    @contract.blood_parser.Tokens(spell: "match") Match
+    @contract.blood_parser.Tokens(spell: "loop") Loop
+    @contract.blood_parser.Tokens(spell: "for") For
+    @contract.blood_parser.Tokens(spell: "recur") Recur
+    @contract.blood_parser.Tokens(spell: "continue") Continue
+    @contract.blood_parser.Tokens(spell: "while") While
+    @contract.blood_parser.Tokens(spell: "return") Return
+    @contract.blood_parser.Tokens(spell: "break") Break
+    @contract.blood_parser.Tokens(spell: "region") Region
+    @contract.blood_parser.Tokens(spell: "self") SelfValue
+    @contract.blood_parser.Tokens(spell: "Self") SelfType
+    @contract.blood_parser.Tokens(spell: "true") True
+    @contract.blood_parser.Tokens(spell: "false") False
+}
+
+@derive(Eq, contract.blood_parser.Tokens, Copy)
+pub enum ExprHead {
+    @contract.blood_parser.Tokens(spell: "assert") Assert
+    @contract.blood_parser.Tokens(spell: "fail") Fail
+    @contract.blood_parser.Tokens(spell: "try") Try
+    @contract.blood_parser.Tokens(spell: "provide") Provide
+    @contract.blood_parser.Tokens(spell: "scope") Scope
+    @contract.blood_parser.Tokens(spell: "fork") Fork
+    @contract.blood_parser.Tokens(spell: "all") All
+    @contract.blood_parser.Tokens(spell: "race") Race
+    @contract.blood_parser.Tokens(spell: "quote") Quote
+    @contract.blood_parser.Tokens(spell: "race_ok") RaceOk
+    @contract.blood_parser.Tokens(spell: "with_timeout") WithTimeout
+}
+
+@derive(Eq, contract.blood_parser.Tokens, Copy)
+pub enum TypeHead {
+    /// `dyn Shape`: a trait object. A type head only in type position, so an identifier or
+    /// field named `dyn` keeps working. Resolve refuses it until trait objects have a runtime;
+    /// the legacy `any Shape` spelling is gone, so `any` is an ordinary word everywhere.
+    @contract.blood_parser.Tokens(spell: "dyn") Dyn
+    @contract.blood_parser.Tokens(spell: "buf") Buf
+    @contract.blood_parser.Tokens(spell: "simd") Simd
+    @contract.blood_parser.Tokens(spell: "String") String
+    @contract.blood_parser.Tokens(spell: "Substring") Substring
+}
+
+@derive(Eq, contract.blood_parser.Tokens, Copy)
+pub enum ContextWord {
+    @contract.blood_parser.Tokens(spell: "is") Is
+    @contract.blood_parser.Tokens(spell: "as") As
+    @contract.blood_parser.Tokens(spell: "in") In
+    @contract.blood_parser.Tokens(spell: "where") Where
+    @contract.blood_parser.Tokens(spell: "from") From
+    @contract.blood_parser.Tokens(spell: "needs") Needs
+    @contract.blood_parser.Tokens(spell: "fails") Fails
+    @contract.blood_parser.Tokens(spell: "catch") Catch
+    @contract.blood_parser.Tokens(spell: "extern") Extern
+    @contract.blood_parser.Tokens(spell: "service") Service
+    @contract.blood_parser.Tokens(spell: "layer") Layer
+    @contract.blood_parser.Tokens(spell: "bundle") Bundle
+    @contract.blood_parser.Tokens(spell: "default") Default
+    @contract.blood_parser.Tokens(spell: "trait") Trait
+    @contract.blood_parser.Tokens(spell: "impl") Impl
+    @contract.blood_parser.Tokens(spell: "type") Type
+    @contract.blood_parser.Tokens(spell: "linear") Linear
+    @contract.blood_parser.Tokens(spell: "defer") Defer
+    @contract.blood_parser.Tokens(spell: "copy") Copy
+    @contract.blood_parser.Tokens(spell: "errdefer") Errdefer
+    @contract.blood_parser.Tokens(spell: "shareable") Shareable
+    @contract.blood_parser.Tokens(spell: "pub") Pub
+    @contract.blood_parser.Tokens(spell: "prop") Prop
+}
+
+@derive(Eq, contract.blood_parser.Tokens, Copy)
+pub enum Punct {
+    @contract.blood_parser.Tokens(spell: "@") At
+    @contract.blood_parser.Tokens(spell: "$$") Dollar
+    @contract.blood_parser.Tokens(spell: "?") Question
+    @contract.blood_parser.Tokens(spell: "(") LParen
+    @contract.blood_parser.Tokens(spell: ")") RParen
+    @contract.blood_parser.Tokens(spell: "{") LBrace
+    @contract.blood_parser.Tokens(spell: "}") RBrace
+    @contract.blood_parser.Tokens(spell: "[") LBracket
+    @contract.blood_parser.Tokens(spell: "]") RBracket
+    @contract.blood_parser.Tokens(spell: ",") Comma
+    @contract.blood_parser.Tokens(spell: ";") Semi
+    @contract.blood_parser.Tokens(spell: ":") Colon
+    @contract.blood_parser.Tokens(spell: ".") Dot
+    @contract.blood_parser.Tokens(spell: "=") Assign
+    @contract.blood_parser.Tokens(spell: "<") Lt
+    @contract.blood_parser.Tokens(spell: ">") Gt
+    @contract.blood_parser.Tokens(spell: "+") Plus
+    @contract.blood_parser.Tokens(spell: "-") Minus
+    @contract.blood_parser.Tokens(spell: "*") Star
+    @contract.blood_parser.Tokens(spell: "/") Slash
+    @contract.blood_parser.Tokens(spell: "%") Percent
+    @contract.blood_parser.Tokens(spell: "&") Amp
+    @contract.blood_parser.Tokens(spell: "|") Pipe
+    @contract.blood_parser.Tokens(spell: "^") Caret
+    @contract.blood_parser.Tokens(spell: "!") Bang
+    @contract.blood_parser.Tokens(spell: "~") Tilde
+    @contract.blood_parser.Tokens(spell: "..") Range
+    @contract.blood_parser.Tokens(spell: "...") Ellipsis
+    @contract.blood_parser.Tokens(spell: "->") Arrow
+    @contract.blood_parser.Tokens(spell: "=>") FatArrow
+    @contract.blood_parser.Tokens(spell: "==") Eq
+    @contract.blood_parser.Tokens(spell: "!=") Ne
+    @contract.blood_parser.Tokens(spell: "<=") Le
+    @contract.blood_parser.Tokens(spell: ">=") Ge
+    @contract.blood_parser.Tokens(spell: "<<") Shl
+    @contract.blood_parser.Tokens(spell: ">>") Shr
+    @contract.blood_parser.Tokens(spell: "&&") And
+    @contract.blood_parser.Tokens(spell: "||") Or
+    @contract.blood_parser.Tokens(spell: "??") Coalesce
+}
