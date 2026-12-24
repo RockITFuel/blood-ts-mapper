@@ -182,4 +182,4 @@ bun run typecheck
 
 ## License
 
-[MIT](LICENSE). `extractor/parser/vendor` is a copy of the parser of the Blood compiler, Copyright (c) 2026 Anomaly, also MIT. `scripts/vendor-parser.sh` lists the changes and makes the copy again.
+[MIT](LICENSE). `extractor/parser/vendor` is a copy of the parser of the Blood compiler, Copyright (c) 2026 Anomaly, also MIT; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). `scripts/vendor-parser.sh` lists the changes and makes the copy again.
