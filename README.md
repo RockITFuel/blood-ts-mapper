@@ -2,9 +2,9 @@
 
 Import a [Blood](https://github.com/anomalyco/blood) API contract straight into TypeScript. No codegen: rename a field in the `.blood` file, and the next typecheck fails in the client that still uses the old name.
 
-![Live VS Code demo: renaming a field in contract.blood immediately breaks consumer.ts without saving or codegen](docs/demo.gif)
+![Live VS Code demo: renaming a field to user in contract.blood immediately breaks consumer.ts and autocompletes row.user without saving or codegen](docs/demo.gif)
 
-*Live VS Code demo (5 s — [MP4](docs/demo.mp4) · [Screenshot](docs/demo.png)): renaming `lost_energy_kwh` → `lost_energy_mwh` in `contract.blood` (left, unsaved) immediately flags `row.lost_energy_kwh` in `consumer.ts` (right) via TypeScript 7.1 Content Mappers + `tsrs` LSP.*
+*Live VS Code demo (5.7 s — [MP4](docs/demo.mp4) · [Screenshot](docs/demo.png)): renaming `lost_energy_kwh` → `user` in `contract.blood` (left, unsaved) immediately flags `row.lost_energy_kwh` and autocompletes `(property) AlarmCase.user: bigint` in `consumer.ts` (right) via TypeScript 7.1 Content Mappers + `tsrs` LSP.*
 
 ```blood
 @derive(std.Json, Eq, Show)
