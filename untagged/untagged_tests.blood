@@ -1,0 +1,56 @@
+/// The JSON of an untagged enum, in both directions.
+namespace untagged
+
+@derive(untagged.Union, Eq, Show)
+priv enum Filter {
+    Range { min: u8, max: u8, note: Option<str> }
+    Least { @untagged.Union(rename: "at least") r#type: u8 }
+    @untagged.Union(bare: true) Text { value: str }
+    @untagged.Union(bare: true) Many { values: Vec<Filter> }
+}
+
+@derive(untagged.Union, Eq, Show)
+priv enum Size { @untagged.Union(rename: "extra \"large\"") Large, Small, @untagged.Union(bare: true) Exact { cm: u64 } }
+
+@derive(std.Json, Eq, Show)
+priv struct Query { filter: Filter, size: Option<Size>, sizes: Map<str, Size> }
+
+/// What `text` is after reading and writing it, or `refused`.
+priv fn again<T: std.Json>(text: str) -> str { try { std.json.encode(std.json.decode<T>(text)?) } catch { std.json.Bad { .. } => "refused" } }
+
+test "a variant is its fields, its name, or its one value" {
+    assert again<Filter>("{\"min\":1,\"max\":2,\"note\":\"x\"}") == "{\"min\":1,\"max\":2,\"note\":\"x\"}"
+    assert again<Filter>(" { \"at least\" : 3 } ") == "{\"at least\":3}"
+    assert again<Filter>("\"some {text}\"") == "\"some {text}\""
+    assert again<Filter>("[\"a\",[{\"at least\":3}]]") == "[\"a\",[{\"at least\":3}]]"
+    assert again<Size>("\"extra \\\"large\\\"\"") == "\"extra \\\"large\\\"\""
+    assert again<Size>("\"Small\"") == "\"Small\""
+    assert again<Size>("18446744073709551615") == "18446744073709551615"
+}
+
+test "an Option may be left out, and an unknown key is skipped" {
+    assert again<Filter>("{\"x\":[{}],\"max\":2,\"min\":1}") == "{\"min\":1,\"max\":2,\"note\":null}"
+}
+
+test "what fits no variant is refused" {
+    for text in ["{}", "{\"min\":1}", "{\"min\":1,\"max\":256}", "{\"min\":1,\"min\":1,\"max\":2}", "1", "null", "[1]", "[\"a\"", "\"a\" 1"] { assert again<Filter>(text) == "refused" }
+    for text in ["\"Large\"", "\"small\"", "-1", "{\"Small\":{}}"] { assert again<Size>(text) == "refused" }
+}
+
+test "the first variant that fits is it" {
+    let found = try { std.json.decode<Filter>("{\"min\":1,\"max\":2,\"at least\":3}")? } catch { std.json.Bad { .. } => { assert false; return } }
+    assert found is .Range { min: 1, max: 2, .. }
+}
+
+test "it stands in a type with the JSON of std" {
+    let text = "{\"filter\":\"a\",\"size\":null,\"sizes\":{\"b\":\"Small\",\"c\":4}}"
+    assert again<Query>(text) == text
+    assert again<Query>("{\"filter\":\"a\",\"sizes\":{}}") == "{\"filter\":\"a\",\"size\":null,\"sizes\":{}}"
+    assert again<Query>("{\"sizes\":{}}") == "refused"
+}
+
+test "a value nested past the limit of std.Json is refused" {
+    let text = "\"a\""
+    for _ in 0..200 { text = "[$text]" }
+    assert again<Filter>(text) == "refused"
+}

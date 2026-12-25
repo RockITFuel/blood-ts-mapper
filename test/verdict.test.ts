@@ -84,8 +84,8 @@ const refused = [
   },
   {
     name: "a service with a type that has no mapping",
-    text: '@derive(http.Api) service OtherApi { @http.get(path: "/o") fn o() -> Map<str, u8> }',
-    message: "`Map` has no TypeScript mapping",
+    text: '@derive(http.Api) service OtherApi { @http.get(path: "/o") fn o() -> Set<u8> }',
+    message: "`Set` has no TypeScript mapping",
     at: "2:70",
   },
 ];

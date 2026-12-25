@@ -8,7 +8,8 @@ import { dirname, join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
 
 import { emitTypes } from "./emit.ts";
-import { extractContract, packageFiles, packageFingerprint, packageRoot } from "./extract.ts";
+import { extractContract, extractorStamp } from "./extract.ts";
+import { contractHash, packageFiles, packageRoot, readSources, sha256 } from "./sources.ts";
 
 const Options = Schema.Struct({
   /** Blood package folders, relative to the tsconfig. The mapper reads no other folder. */
@@ -79,6 +80,21 @@ const invalidOptions = (path: ReadonlyArray<string | number>, messageText: strin
   optionDiagnostics: [{ path, code: 1005, messageText }],
 });
 
+/**
+ * What a transform of the package depends on besides the text of its own file. The checker keeps its
+ * transforms while this stays the same, so a comment in one file leaves the others alone.
+ */
+const packageIdentity = (root: string): string => {
+  const sources = readSources(root);
+
+  try {
+    return `${extractorStamp()} ${contractHash(extractContract(root), root)}`;
+  } catch {
+    // `transform` reports it at the import. Another text is another chance.
+    return `${extractorStamp()} ${sha256(JSON.stringify(sources))}`;
+  }
+};
+
 const openProject = ({ configFileName, projectHandle, options }: Params<"openProject">) => {
   let packages: ReadonlyArray<string>;
 
@@ -96,12 +112,12 @@ const openProject = ({ configFileName, projectHandle, options }: Params<"openPro
   }
 
   try {
-    const fingerprint = roots.map(packageFingerprint).join("\n");
+    const identity = roots.map((root) => `${root} ${packageIdentity(root)}`).join("\n");
 
     projects.set(projectHandle, roots);
 
     return {
-      configIdentity: new Bun.CryptoHasher("sha256").update(fingerprint).digest("hex"),
+      configIdentity: sha256(identity),
       watchedFiles: roots.flatMap(packageFiles),
     };
   } catch (error) {

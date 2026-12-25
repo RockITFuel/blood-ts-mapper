@@ -109,7 +109,7 @@ priv fn enum_param_problem(d: Declaration, variants: Vec<WrittenVariant>) -> Opt
     if find_attr(d.attrs, "std.Json").is_some() { return .Some("`@std.Json` changes its JSON, and http.ParamValue reads the plain variant name") }
     for v in variants {
         if v.positional || v.fields.len() > 0 { return .Some("variant `${v.name}` holds data") }
-        if find_attr(v.attrs, "std.Json").is_some() || find_attr(v.attrs, "http.ParamValue").is_some() {
+        if find_attr(v.attrs, "std.Json").is_some() || find_attr(v.attrs, UNTAGGED_CODEC).is_some() || find_attr(v.attrs, "http.ParamValue").is_some() {
             return .Some("variant `${v.name}` is spelled differently in JSON and in a path or a query")
         }
     }
@@ -123,6 +123,7 @@ priv fn Lowering.param_problem(l: Lowering, namespace_name: str, t: WrittenType)
     let .One { index } = find_name(l.names, namespace_name, t.name) else { return .Some("it is not one value") }
     let d = l.declarations[index]
     if d.body is .Struct { .. } && !is_transparent(d) { return .Some("it is an object in JSON") }
+    if d.body is .Struct { fields } && fields.any({ f => is_set(f.attrs, STD_CODEC, "raw") }) { return .Some("it can be any JSON") }
     // A hand-written impl may read any text, and the extractor does not read function bodies.
     if !derives(d, "http.ParamValue") { return .Some("it has no `@derive(http.ParamValue)`, so its text is not known") }
     if d.body is .Enum { variants } { enum_param_problem(d, variants) } else { .None }

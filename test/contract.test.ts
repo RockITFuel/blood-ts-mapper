@@ -18,6 +18,9 @@ const bloodText = (type: TypeRef): string =>
       Named: ({ name }) => name,
       Option: ({ items: [item] }) => `Option<${bloodText(item)}>`,
       List: ({ items: [item] }) => `Vec<${bloodText(item)}>`,
+      Map: ({ items: [item] }) => `Map<str, ${bloodText(item)}>`,
+      // `EndpointContract` spells a type by its short name.
+      Json: () => "Value",
     }),
   );
 
@@ -33,6 +36,8 @@ const services = [
     "TrailingSlashApi",
     "TwoSlashesApi",
     "SiblingsApi",
+    "CatalogApi",
+    "SearchApi",
   ].map((service) => ({ program: "wire-types", folder: "test/wire-types", service })),
 ];
 
@@ -80,7 +85,7 @@ test("a package that chooses its own files is refused", async () => {
 
 test("an IR the reader does not know is refused, and the message says where", () => {
   const contract = {
-    version: 1,
+    version: 2,
     files: [],
     types: [],
     errors: [],
@@ -89,7 +94,7 @@ test("an IR the reader does not know is refused, and the message says where", ()
   };
 
   expect(parseContract(JSON.stringify(contract)).services).toEqual([]);
-  expect(() => parseContract(JSON.stringify({ ...contract, version: 2 }))).toThrow("version");
+  expect(() => parseContract(JSON.stringify({ ...contract, version: 1 }))).toThrow("version");
   expect(() => parseContract(JSON.stringify({ ...contract, streams: [] }))).toThrow("streams");
   const span = { file: 0, start: 0, length: 0, line: 1, column: 1 };
   const shape = { kind: "Brand", inner: { kind: "Scalar", name: "u128" }, inner_span: span };

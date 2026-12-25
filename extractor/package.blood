@@ -3,5 +3,5 @@
 /// It needs no access: no files, no network.
 Package {
     name: "contract"
-    version: "0.1.0"
+    version: "0.2.0"
 }

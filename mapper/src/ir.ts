@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 /** The IR version this reader knows; `IR_VERSION` in extractor/ir.blood. */
-export const IR_VERSION = 1;
+export const IR_VERSION = 2;
 
 const Span = Schema.Struct({
   file: Schema.Int,
@@ -33,7 +33,11 @@ export type TypeRef =
   | { readonly kind: "Scalar"; readonly name: ScalarName }
   | { readonly kind: "Named"; readonly name: string }
   | { readonly kind: "Option"; readonly items: readonly [TypeRef] }
-  | { readonly kind: "List"; readonly items: readonly [TypeRef] };
+  | { readonly kind: "List"; readonly items: readonly [TypeRef] }
+  /** `Map<str, T>`: an object with any keys. */
+  | { readonly kind: "Map"; readonly items: readonly [TypeRef] }
+  /** Any JSON value. */
+  | { readonly kind: "Json" };
 
 const TypeRef: Schema.Codec<TypeRef> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("Unit") }),
@@ -47,6 +51,11 @@ const TypeRef: Schema.Codec<TypeRef> = Schema.Union([
     kind: Schema.Literal("List"),
     items: Schema.Tuple([Schema.suspend(() => TypeRef)]),
   }),
+  Schema.Struct({
+    kind: Schema.Literal("Map"),
+    items: Schema.Tuple([Schema.suspend(() => TypeRef)]),
+  }),
+  Schema.Struct({ kind: Schema.Literal("Json") }),
 ]);
 
 const Field = Schema.Struct({
@@ -60,6 +69,8 @@ const Field = Schema.Struct({
 const Variant = Schema.Struct({
   name: Schema.String,
   wire: Schema.String,
+  /** In an untagged enum: the JSON is the value of the one field, without its name. */
+  bare: Schema.Boolean,
   fields: Schema.Array(Field),
   span: Span,
 });
@@ -67,9 +78,13 @@ const Variant = Schema.Struct({
 const Shape = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("Struct"), fields: Schema.Array(Field) }),
   Schema.Struct({ kind: Schema.Literal("Brand"), inner: TypeRef, inner_span: Span }),
+  /** Another name for any JSON. */
+  Schema.Struct({ kind: Schema.Literal("Alias"), inner: TypeRef, inner_span: Span }),
   Schema.Struct({
     kind: Schema.Literal("Enum"),
     tag: Schema.String,
+    /** Nothing in the JSON names the variant: the first one that fits is it. */
+    untagged: Schema.Boolean,
     variants: Schema.Array(Variant),
   }),
 ]);
@@ -140,3 +155,55 @@ export type Contract = typeof Contract.Type;
 export const parseContract = Schema.decodeUnknownSync(Schema.fromJsonString(Contract), {
   onExcessProperty: "error",
 });
+
+/** The type directly inside `type`, if there is one. */
+export const itemOf = (type: TypeRef): TypeRef | undefined =>
+  "items" in type ? type.items[0] : undefined;
+
+/** The declared type `type` names, also inside lists, maps and options. */
+const nameIn = (type: TypeRef): string | undefined => {
+  if (type.kind === "Named") return type.name;
+  const item = itemOf(type);
+
+  return item === undefined ? undefined : nameIn(item);
+};
+
+/** The declared types a declaration refers to. */
+export const namesIn = ({ shape }: Pick<TypeDecl, "shape">): ReadonlyArray<string> => {
+  if (shape.kind === "Brand" || shape.kind === "Alias") return [];
+
+  const fields =
+    shape.kind === "Struct" ? shape.fields : shape.variants.flatMap((variant) => variant.fields);
+
+  return fields.flatMap(({ type }) => nameIn(type) ?? []);
+};
+
+/** The declared types a method takes, and the ones it answers. */
+export const namesOf = ({ params, output }: Method) => ({
+  sent: params.flatMap(({ type }) => nameIn(type) ?? []),
+  answered: nameIn(output),
+});
+
+/**
+ * The types a caller sends, and every type those hold. Blood reads a key with an `Option` that is
+ * not there as `.None`, so in these the key may be left out. Blood always writes the key itself.
+ */
+export const sentTypes = ({
+  types,
+  services,
+}: Pick<Contract, "types" | "services">): ReadonlySet<string> => {
+  const byName = new Map(types.map((type) => [type.name, type]));
+
+  const sent = new Set(
+    services.flatMap(({ methods }) => methods.flatMap((method) => namesOf(method).sent)),
+  );
+
+  // A set iterates over what is added on the way, so this reaches every type a sent one holds.
+  for (const name of sent) {
+    const type = byName.get(name);
+
+    if (type !== undefined) for (const inner of namesIn(type)) sent.add(inner);
+  }
+
+  return sent;
+};

@@ -2,5 +2,5 @@ Package {
     name: "wire_types"
     version: "0.1.0"
     entry: "wire_types.main"
-    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    deps: [Dep { name: "untagged" }, Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
 }

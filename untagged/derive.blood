@@ -1,0 +1,152 @@
+/// The deriver of `untagged.Union`. It writes an `impl std.Json`, so such an enum may stand in any
+/// other type with `@derive(std.Json)`.
+namespace untagged
+
+/// In the place of `@derive(std.Json)` on an enum. A variant is an object with its own fields, or its
+/// name when it has none. With `@untagged.Union(bare: true)` it is the value of its one field:
+///
+///     @derive(untagged.Union)
+///     pub enum Filter {
+///         Range { min: f64, max: f64 }
+///         Everything
+///         @untagged.Union(bare: true) Text { value: str }
+///     }
+///
+/// is `{"min":1,"max":2}`, `"Everything"` or `"some text"`.
+///
+/// Reading takes the first variant that fits, in the order of the source, and a key a variant does
+/// not know is skipped as in `std.Json`. So put a variant before the ones that ask for less.
+@deriver(untagged.derive_union, attrs: untagged.Attrs, outputs: ["default", "impl std.Json for {T}"], uses: [std.Json, std.json.Bad, std.json.raw_value_at, read_name, read_bare, read_member, no_variant, no_value, write_name, write_member, write_end])
+pub trait Union {}
+
+pub struct Attrs {
+    /// On a variant with one field: its JSON is the value of that field.
+    pub bare: bool = false,
+    /// The JSON name of a field, or of a variant without fields.
+    pub rename: str = "",
+}
+
+priv const TEXT: str = "untagged_text"
+priv const IS_FIRST: str = "untagged_is_first"
+
+@budget(max_steps: 20000000)
+pub fn derive_union(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let info = std.meta.def_info(s, s.target)
+        let std.meta.DefShape.Enum { variants, .. } = info.shape else { fail std.meta.Refused { field: info.name.clone(), reason: "`untagged.Union` is for an enum" } }
+        if std.meta.recursive(s) { fail std.meta.Refused { field: info.name.clone(), reason: "an untagged enum cannot hold itself directly; put a `Vec` around it" } }
+        for v in variants { check(v)? }
+        let b = std.meta.builder(s)
+        let codec = std.meta.declared_use(s, "std.Json")?
+        let self_type = std.meta.named_ty(mut b, s.target)
+        let to_json = written(s, mut b, variants)?
+        let from_json_at = read(s, mut b, variants)?
+        let (bytes, at, zero) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.push_expr(mut b, .LitU64 { value: 0 }))
+        let whole = std.meta.trait_call_typed(mut b, codec, "from_json_at", [self_type], [std.meta.read_arg(bytes), std.meta.inout_arg(at), std.meta.read_arg(zero)])
+        let from_json = std.meta.push_expr(mut b, .Propagate { value: whole })
+        let absent = call(s, mut b, "untagged.no_value", [self_type], [], true)?
+        let fns: Vec<std.meta.ImplFn> = [function("to_json", to_json), function("from_json", from_json), function("from_json_at", from_json_at), function("absent", absent)]
+        std.meta.items(b, [std.meta.Item.Impl { trait_def: codec, self_type, fns }, std.meta.Item.Impl { trait_def: s.trait_def, self_type, fns: [] }])
+    } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+priv fn function(name: str, body: std.meta.Expr) -> std.meta.ImplFn { std.meta.ImplFn { name: name.clone(), overflow: .Default, body } }
+
+/// What would give a client another JSON than the source says.
+priv fn check(v: std.meta.Variant) fails { std.meta.Refused } {
+    if v.positional { fail std.meta.Refused { field: v.name.clone(), reason: "the fields of an untagged variant need names" } }
+    if std.meta.attr_bool(v.attrs, "bare")? && v.fields.len() != 1 { fail std.meta.Refused { field: v.name.clone(), reason: "a `bare` variant has exactly one field" } }
+    if std.meta.has_attr(v.attrs, "rename")? && v.fields.len() > 0 { fail std.meta.Refused { field: v.name.clone(), reason: "`rename` does nothing here: the name of a variant with fields is not in the JSON" } }
+    for f in v.fields {
+        if !(f.default is .Required) { fail std.meta.Refused { field: f.name.clone(), reason: "a default is not supported in an untagged variant" } }
+        if std.meta.has_attr(f.attrs, "bare")? { fail std.meta.Refused { field: f.name.clone(), reason: "`bare` belongs on the variant" } }
+    }
+}
+
+priv fn call(s: std.meta.Schema, mut b: std.meta.Builder, path: str, type_args: Vec<std.meta.Ty>, args: Vec<std.meta.CallArg>, can_fail: bool) -> std.meta.Expr fails { std.meta.Refused } {
+    let value = std.meta.push_expr(mut b, .Call { callee: std.meta.declared_use(s, path)?, type_args: type_args.clone(), has_member: false, member: "", args: args.clone() })
+    if can_fail { std.meta.push_expr(mut b, .Propagate { value }) } else { value }
+}
+
+priv fn is_option(s: std.meta.Schema, f: std.meta.Field) -> bool {
+    let std.meta.TyNode.Named { def, .. } = std.meta.ty_node(s, f.ty) else { return false }
+    let info = std.meta.def_info(s, def)
+    info.path == "std.Option" || info.generic_path == "std.Option"
+}
+
+/// One attempt per variant; a failed one goes on to the next.
+priv fn read(s: std.meta.Schema, mut b: std.meta.Builder, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let self_type = std.meta.named_ty(mut b, s.target)
+    let bad = std.meta.declared_use(s, "std.json.Bad")?
+    let name = std.meta.str_lit(mut b, std.meta.def_info(s, s.target).name)
+    let chain = call(s, mut b, "untagged.no_variant", [self_type], [std.meta.read_arg(name)], true)?
+    for i in 0..variants.len() {
+        let body = attempt(s, mut b, variants[variants.len() - 1 - i])?
+        let pat = std.meta.push_pat(mut b, .Struct { ty: bad, fields: [] })
+        let next = std.meta.arm(mut b, pat, chain)
+        chain = std.meta.push_expr(mut b, .Try { body, arms: [next], pass_on: false })
+    }
+    let (bytes, at, depth) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+    let text = call(s, mut b, "std.json.raw_value_at", [], [std.meta.read_arg(bytes), std.meta.inout_arg(at), std.meta.read_arg(depth)], true)?
+    let text_type = std.meta.push_ty(mut b, .Str)
+    std.meta.let_expr(mut b, TEXT, text_type, text, chain)
+}
+
+priv fn attempt(s: std.meta.Schema, mut b: std.meta.Builder, v: std.meta.Variant) -> std.meta.Expr fails { std.meta.Refused } {
+    if v.fields.is_empty() {
+        let (text, name) = (std.meta.local(mut b, TEXT), std.meta.str_lit(mut b, std.meta.attr_str(v.attrs, "rename", v.name)?))
+        let is_it = call(s, mut b, "untagged.read_name", [], [std.meta.read_arg(text), std.meta.read_arg(name)], true)?
+        let made = std.meta.enum_unit(mut b, s.target, v.name)
+        return std.meta.block_tail(mut b, [is_it], made)
+    }
+    let is_bare = std.meta.attr_bool(v.attrs, "bare")?
+    let inits: Vec<std.meta.FieldInit> = []
+    for f in v.fields {
+        let (text, depth) = (std.meta.local(mut b, TEXT), std.meta.param(mut b, 2))
+        let value = if is_bare {
+            call(s, mut b, "untagged.read_bare", [f.ty], [std.meta.read_arg(text), std.meta.read_arg(depth)], true)?
+        } else {
+            let key = std.meta.str_lit(mut b, std.meta.attr_str(f.attrs, "rename", f.name)?)
+            let may_miss = std.meta.bool_lit(mut b, is_option(s, f))
+            call(s, mut b, "untagged.read_member", [f.ty], [std.meta.read_arg(text), std.meta.read_arg(depth), std.meta.read_arg(key), std.meta.read_arg(may_miss)], true)?
+        }
+        inits.push(std.meta.FieldInit { name: f.name.clone(), value })
+    }
+    std.meta.push_expr(mut b, .EnumInit { ty: s.target, type_args: [], variant: v.name.clone(), fields: inits })
+}
+
+priv fn written(s: std.meta.Schema, mut b: std.meta.Builder, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let codec = std.meta.declared_use(s, "std.Json")?
+    let arms: Vec<std.meta.MatchArm> = []
+    for v in variants {
+        let is_bare = std.meta.attr_bool(v.attrs, "bare")?
+        let steps: Vec<std.meta.Expr> = []
+        let fields: Vec<std.meta.PatField> = []
+        for f in v.fields {
+            let local = "untagged_of_${f.name}"
+            let pat = std.meta.bind_pat(mut b, local)
+            fields.push(std.meta.PatField { name: f.name.clone(), pat })
+            let (value, out, at) = (std.meta.local(mut b, local), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+            if is_bare {
+                steps.push(std.meta.trait_call_typed(mut b, codec, "to_json", [f.ty], [std.meta.read_arg(value), std.meta.inout_arg(out), std.meta.inout_arg(at)]))
+            } else {
+                let (is_first, key) = (std.meta.local(mut b, IS_FIRST), std.meta.str_lit(mut b, std.meta.attr_str(f.attrs, "rename", f.name)?))
+                steps.push(call(s, mut b, "untagged.write_member", [f.ty], [std.meta.inout_arg(out), std.meta.inout_arg(at), std.meta.inout_arg(is_first), std.meta.read_arg(key), std.meta.read_arg(value)], false)?)
+            }
+        }
+        let (out, at) = (std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+        if v.fields.is_empty() {
+            let name = std.meta.str_lit(mut b, std.meta.attr_str(v.attrs, "rename", v.name)?)
+            steps.push(call(s, mut b, "untagged.write_name", [], [std.meta.inout_arg(out), std.meta.inout_arg(at), std.meta.read_arg(name)], false)?)
+        } else if !is_bare {
+            steps.push(call(s, mut b, "untagged.write_end", [], [std.meta.inout_arg(out), std.meta.inout_arg(at)], false)?)
+        }
+        let pat = std.meta.push_pat(mut b, .Variant { ty: s.target, variant: v.name.clone(), fields })
+        let body = std.meta.block_stmts(mut b, steps)
+        arms.push(std.meta.arm(mut b, pat, body))
+    }
+    let x = std.meta.param(mut b, 0)
+    let choice = std.meta.match_expr(mut b, x, arms)
+    let (yes, bool_type) = (std.meta.bool_lit(mut b, true), std.meta.push_ty(mut b, .Bool))
+    std.meta.let_expr(mut b, IS_FIRST, bool_type, yes, choice)
+}

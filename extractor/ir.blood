@@ -4,7 +4,7 @@
 namespace contract
 
 /// The version the reader checks; raise it when a field changes meaning.
-pub const IR_VERSION: u32 = 1
+pub const IR_VERSION: u32 = 2
 
 /// A place in a `.blood` file. `start` and `length` count UTF-8 bytes; `line` and `column` start at 1
 /// and `column` counts bytes too.
@@ -18,9 +18,15 @@ pub struct Span {
 }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum TypeKind { Unit, Scalar, Named, Option, List }
+pub enum TypeKind {
+    Unit, Scalar, Named, Option, List
+    /// `Map<str, T>`: an object with any keys.
+    Map
+    /// Any JSON value: `std.json.Value`, or a `str` with `@std.Json(raw: true)`.
+    Json
+}
 
-/// `name` is set for a scalar and a named type, `items` holds the one element type of an option or a list.
+/// `name` is set for a scalar and a named type, `items` holds the one element type of an option, a list or a map.
 @derive(Eq, Show, std.Json)
 pub struct TypeRef {
     pub kind: TypeKind,
@@ -41,6 +47,8 @@ pub struct Field {
 pub struct Variant {
     pub name: str,
     pub wire: str,
+    /// In an untagged enum: the JSON is the value of the one field, without its name.
+    pub bare: bool,
     pub fields: Vec<Field>,
     pub span: Span,
 }
@@ -51,8 +59,11 @@ pub enum Shape {
     Struct { fields: Vec<Field> }
     /// A `@std.Json(transparent)` struct: on the wire it is its one field.
     Brand { inner: TypeRef, inner_span: Span }
+    /// A transparent struct over any JSON: another name for it, since a brand on every value says nothing.
+    Alias { inner: TypeRef, inner_span: Span }
     /// `tag` is the key of `@std.Json(tag: ..)`; empty means the variant's name wraps its fields.
-    Enum { tag: str, variants: Vec<Variant> }
+    /// With `untagged` nothing names the variant: the first one that fits is it.
+    Enum { tag: str, untagged: bool, variants: Vec<Variant> }
 }
 
 @derive(Eq, Show, std.Json)

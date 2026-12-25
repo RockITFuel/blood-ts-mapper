@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { emitTypes } from "../mapper/src/emit.ts";
 import { extractContract } from "../mapper/src/extract.ts";
+import { leaksIn } from "./leaks.ts";
 import { ROOT } from "./programs.ts";
 import { API, CONSUMER, copyWorkspace, TYPES } from "./workspace-copy.ts";
 
@@ -153,16 +154,16 @@ describe.each(["tsc", "tsrs"])("%s", (checker) => {
     await copy.edit(
       TYPES,
       "pub tags: Vec<str>",
-      '@std.Json(rename: "é😀") pub tags: Map<str, u32>',
+      '@std.Json(rename: "é😀") pub tags: Set<u32>',
     );
     const { exitCode, errors } = await typecheck(checker);
 
     expect(exitCode).not.toBe(0);
     expect(errors).toContainEqual({
       file: TYPES,
-      ...(await copy.placeOf(TYPES, "Map<str, u32>")),
+      ...(await copy.placeOf(TYPES, "Set<u32>")),
       code: "blood1002",
-      message: expect.stringContaining("`Map` has no TypeScript mapping"),
+      message: expect.stringContaining("`Set` has no TypeScript mapping"),
     });
   });
 
@@ -204,7 +205,7 @@ test("the tests use every form of wire-types/ with its exact type", async () => 
 });
 
 test("the virtual module never holds any or unknown", async () => {
-  await copy.edit(TYPES, "pub tags: Vec<str>", "pub tags: Map<str, u32>");
+  await copy.edit(TYPES, "pub tags: Vec<str>", "pub tags: Set<u32>");
   const contract = extractContract(join(copy.folder, "examples/server"));
 
   expect(contract.diagnostics).toHaveLength(1);
@@ -212,6 +213,7 @@ test("the virtual module never holds any or unknown", async () => {
   for (const file of contract.files) {
     const { text } = emitTypes(contract, file, await readFile(file, "utf8"));
 
-    expect(text).not.toMatch(/\b(?:any|unknown|tags)\b/u);
+    expect(leaksIn(text)).toEqual([]);
+    expect(text).not.toContain("tags");
   }
 });

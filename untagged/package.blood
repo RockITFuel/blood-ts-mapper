@@ -1,0 +1,7 @@
+/// `@derive(untagged.Union)`: the JSON of an enum whose variants have no name on the wire. `std.Json`
+/// has no such form in Blood 0.0.22. The TypeScript mapper reads this derive as a plain union.
+/// It needs no access: no files, no network.
+Package {
+    name: "untagged"
+    version: "0.2.0"
+}

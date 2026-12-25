@@ -55,11 +55,19 @@ pub fn Lowering.type_ref(mut l: Lowering, namespace_name: str, t: WrittenType) -
     }
 }
 
-/// `Option<T>` or `Vec<T>` of the standard library.
+/// `Option<T>`, `Vec<T>`, `Map<str, T>` or `std.json.Value` of the standard library.
 priv fn Lowering.container_ref(mut l: Lowering, namespace_name: str, t: WrittenType) -> Option<TypeRef> {
+    if t.name == "std.json.Value" && t.args.is_empty() { return .Some(TypeRef { kind: .Json }) }
+    if (t.name == "Map" || t.name == "std.Map") && t.args.len() == 2 {
+        if t.args[0].name != "str" {
+            l.refuse("unsupported_type", "`${t.name}` needs `str` as its key: a key in JSON is text", t.args[0].span)
+            return .None
+        }
+        return .Some(TypeRef { kind: .Map, items: [l.type_ref(namespace_name, t.args[1])?] })
+    }
     let is_option = t.name == "Option" || t.name == "std.Option"
     if t.args.len() != 1 || !(is_option || t.name == "Vec" || t.name == "std.Vec") {
-        l.refuse("unsupported_type", "`${t.name}` has no TypeScript mapping: it is not a scalar, `Option`, `Vec`, or a type of this package", t.span)
+        l.refuse("unsupported_type", "`${t.name}` has no TypeScript mapping: it is not a scalar, `Option`, `Vec`, `Map<str, ..>`, `std.json.Value`, or a type of this package", t.span)
         return .None
     }
     let item = l.type_ref(namespace_name, t.args[0])?
@@ -77,7 +85,7 @@ priv fn Lowering.named_ref(mut l: Lowering, i: u64, t: WrittenType) -> Option<Ty
         l.refuse("unsupported_type", "`${t.name}` has no TypeScript mapping: only a plain struct or enum can be part of a contract", t.span)
         return .None
     }
-    if !derives(d, "std.Json") {
+    if !derives(d, "std.Json") && !is_untagged(d) {
         l.refuse("unsupported_type", "`${t.name}` has no `@derive(std.Json)`, so its JSON shape is not known", t.span)
         return .None
     }
@@ -85,20 +93,47 @@ priv fn Lowering.named_ref(mut l: Lowering, i: u64, t: WrittenType) -> Option<Ty
     .Some(TypeRef { kind: .Named, name: d.name.clone() })
 }
 
-/// The value of `key` in the `@std.Json(..)` attributes. Keys outside `known` are refused.
-priv fn Lowering.json_attrs(mut l: Lowering, attrs: Vec<Attr>, known: str) -> Option<AttrArg> {
-    let found: Option<AttrArg> = .None
+/// The derive that writes the JSON of a type. Its attribute has the same name.
+pub const STD_CODEC: str = "std.Json"
+pub const UNTAGGED_CODEC: str = "untagged.Union"
+
+/// Whether nothing in the JSON names the variant: `std.Json` has no such form, so it is a derive of
+/// the package `untagged`, which stands beside this one.
+pub fn is_untagged(d: Declaration) -> bool { d.body is .Enum { .. } && derives(d, UNTAGGED_CODEC) }
+
+/// Refuses every key of a JSON attribute but those of `codec` in `known`.
+priv fn Lowering.refuse_attrs(mut l: Lowering, attrs: Vec<Attr>, codec: str, known: Vec<str>) {
     for a in attrs {
-        if a.name != "std.Json" { continue }
+        if a.name != STD_CODEC && a.name != UNTAGGED_CODEC { continue }
         for arg in a.args {
-            if arg.key == known {
-                found = .Some(arg.clone())
-            } else {
-                l.refuse("unsupported_attribute", "`@std.Json(${arg.key})` is not supported in a contract", arg.span)
-            }
+            if a.name == codec && known.contains(arg.key) { continue }
+            l.refuse("unsupported_attribute", "`@${a.name}(${arg.key})` is not supported in a contract", arg.span)
         }
     }
-    found
+}
+
+/// The argument `key` of the attributes called `codec`.
+pub fn attr_arg(attrs: Vec<Attr>, codec: str, key: str) -> Option<AttrArg> {
+    for a in attrs {
+        if a.name != codec { continue }
+        for arg in a.args { if arg.key == key { return .Some(arg.clone()) } }
+    }
+    .None
+}
+
+/// Whether the bare `key` or `key: true` is there.
+pub fn is_set(attrs: Vec<Attr>, codec: str, key: str) -> bool {
+    let .Some(arg) = attr_arg(attrs, codec, key) else { return false }
+    arg.kind == .Flag || arg.value == "true"
+}
+
+/// `is_set`, or nothing after a diagnostic when the value is an expression.
+priv fn Lowering.flag(mut l: Lowering, attrs: Vec<Attr>, codec: str, key: str) -> Option<bool> {
+    let .Some(arg) = attr_arg(attrs, codec, key) else { return .Some(false) }
+    if arg.kind == .Flag || arg.value == "true" { return .Some(true) }
+    if arg.value == "false" { return .Some(false) }
+    l.refuse("unsupported_attribute", "`$key` must be `true` or `false` here", arg.span)
+    .None
 }
 
 /// The text of a `key: "text"` argument, or nothing after a diagnostic.
@@ -108,38 +143,40 @@ pub fn Lowering.text_value(mut l: Lowering, arg: AttrArg) -> Option<str> {
     .None
 }
 
-priv fn Lowering.wire_name(mut l: Lowering, attrs: Vec<Attr>, name: str) -> str {
-    let .Some(rename) = l.json_attrs(attrs, "rename") else { return name.clone() }
+priv fn Lowering.wire_name(mut l: Lowering, attrs: Vec<Attr>, codec: str, name: str) -> str {
+    let .Some(rename) = attr_arg(attrs, codec, "rename") else { return name.clone() }
     l.text_value(rename) ?? name.clone()
 }
 
-priv fn Lowering.fields(mut l: Lowering, namespace_name: str, written: Vec<WrittenField>) -> Vec<Field> {
+/// The type of a field. `raw` puts the text of a `str` in the JSON as it is, so it is any value.
+priv fn Lowering.field_type(mut l: Lowering, namespace_name: str, codec: str, f: WrittenField) -> Option<TypeRef> {
+    if !l.flag(f.attrs, codec, "raw")? { return l.type_ref(namespace_name, f.r#type) }
+    if f.r#type.name == "str" { return .Some(TypeRef { kind: .Json }) }
+    l.refuse("unsupported_attribute", "`raw` is for a field of type `str`", f.r#type.span)
+    .None
+}
+
+priv fn Lowering.fields(mut l: Lowering, namespace_name: str, codec: str, written: Vec<WrittenField>) -> Vec<Field> {
     let out: Vec<Field> = []
     for f in written {
-        let wire = l.wire_name(f.attrs, f.name)
-        let .Some(item) = l.type_ref(namespace_name, f.r#type) else { continue }
+        l.refuse_attrs(f.attrs, codec, if codec == STD_CODEC { ["rename", "raw"] } else { ["rename"] })
+        let wire = l.wire_name(f.attrs, codec, f.name)
+        let .Some(item) = l.field_type(namespace_name, codec, f) else { continue }
         out.push(Field { name: f.name.clone(), wire, r#type: item, span: f.span, type_span: f.r#type.span })
     }
     out
 }
 
 /// Whether the struct is its one field on the wire.
-pub fn is_transparent(d: Declaration) -> bool {
-    for a in d.attrs {
-        if a.name != "std.Json" { continue }
-        for arg in a.args { if arg.key == "transparent" && (arg.kind == .Flag || arg.value == "true") { return true } }
-    }
-    false
-}
+pub fn is_transparent(d: Declaration) -> bool { is_set(d.attrs, STD_CODEC, "transparent") }
 
 priv fn Lowering.struct_shape(mut l: Lowering, d: Declaration, written: Vec<WrittenField>) -> Option<Shape> {
-    if l.json_attrs(d.attrs, "transparent") is .Some(arg) && arg.kind != .Flag && arg.value != "true" && arg.value != "false" {
-        l.refuse("unsupported_attribute", "`transparent` must be `true` or `false` here", arg.span)
-        return .None
-    }
-    let fields = l.fields(d.namespace_name, written)
-    if is_transparent(d) {
+    l.refuse_attrs(d.attrs, STD_CODEC, ["transparent"])
+    let transparent = l.flag(d.attrs, STD_CODEC, "transparent")?
+    let fields = l.fields(d.namespace_name, STD_CODEC, written)
+    if transparent {
         if fields.len() != 1 { return .None }
+        if fields[0].r#type.kind == .Json { return .Some(.Alias { inner: fields[0].r#type.clone(), inner_span: fields[0].type_span }) }
         if fields[0].r#type.kind != .Scalar {
             l.refuse("unsupported_type", "`${d.name}` is transparent over something else than a scalar", fields[0].type_span)
             return .None
@@ -150,19 +187,30 @@ priv fn Lowering.struct_shape(mut l: Lowering, d: Declaration, written: Vec<Writ
 }
 
 priv fn Lowering.enum_shape(mut l: Lowering, d: Declaration, written: Vec<WrittenVariant>) -> Shape {
+    let untagged = is_untagged(d)
+    let codec = if untagged { UNTAGGED_CODEC } else { STD_CODEC }
+    l.refuse_attrs(d.attrs, codec, if untagged { [] } else { ["tag"] })
     let tag = ""
-    if l.json_attrs(d.attrs, "tag") is .Some(arg) { tag = l.text_value(arg) ?? "" }
+    if attr_arg(d.attrs, STD_CODEC, "tag") is .Some(arg) && !untagged { tag = l.text_value(arg) ?? "" }
     let variants: Vec<Variant> = []
     for v in written {
         if v.positional {
             l.refuse("unsupported_type", "variant `${v.name}` has fields without a name; std.Json keys them \"0\", \"1\"", v.span)
             continue
         }
-        let wire = l.wire_name(v.attrs, v.name)
-        let fields = l.fields(d.namespace_name, v.fields)
-        variants.push(Variant { name: v.name.clone(), wire, fields, span: v.span })
+        l.refuse_attrs(v.attrs, codec, if untagged { ["rename", "bare"] } else { ["rename"] })
+        let bare = l.flag(v.attrs, UNTAGGED_CODEC, "bare") ?? false
+        if bare && v.fields.len() != 1 {
+            l.refuse("unsupported_type", "variant `${v.name}` is `bare`, which needs exactly one field", v.span)
+            continue
+        }
+        let wire = l.wire_name(v.attrs, codec, v.name)
+        let fields = l.fields(d.namespace_name, codec, v.fields)
+        // Without its refused field, the variant would look like its bare name or like any object.
+        if untagged && fields.len() != v.fields.len() { continue }
+        variants.push(Variant { name: v.name.clone(), wire, bare, fields, span: v.span })
     }
-    .Enum { tag, variants }
+    .Enum { tag, untagged, variants }
 }
 
 /// Reads every type that is reached, and what those reach in turn.
