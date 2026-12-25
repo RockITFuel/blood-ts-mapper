@@ -84,6 +84,18 @@ describe.each(["tsc", "tsrs"])("%s --lsp", (checker) => {
     });
   });
 
+  test("a saved comment above a field moves its place, though the contract says the same", async () => {
+    expect(await diagnostics(CONSUMER)).toMatchObject({ items: [] });
+    await copy.edit(TYPES, "@derive", "/// é\n/// one more line\n@derive");
+    editor.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: uriOf(TYPES), type: 2 }] });
+    expect(
+      await editor.request("textDocument/definition", {
+        textDocument: { uri: uriOf(CONSUMER) },
+        position: await at(CONSUMER, "lost_energy_kwh"),
+      }),
+    ).toMatchObject([{ range: { start: await at(TYPES, "lost_energy_kwh") } }]);
+  });
+
   test("a saved change in another file of the package reaches the mapped service", async () => {
     expect(await diagnostics(CONSUMER)).toMatchObject({ items: [] });
     // Without the derive, the service file can no longer name the type.

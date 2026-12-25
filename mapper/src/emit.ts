@@ -2,7 +2,20 @@ import { dirname, relative } from "node:path";
 
 import * as Match from "effect/Match";
 
-import type { Contract, ErrorDecl, Field, Method, Service, Span, TypeDecl, TypeRef } from "./ir.ts";
+import {
+  type Contract,
+  type ErrorDecl,
+  type Field,
+  type Method,
+  namesIn,
+  namesOf,
+  sentTypes,
+  type Service,
+  type Span,
+  type TypeDecl,
+  type TypeRef,
+} from "./ir.ts";
+import { withoutSpans } from "./sources.ts";
 
 /** `[virtualStart, virtualLength, originalStart, originalLength, kind]`, in UTF-8 bytes. */
 export type Mapping = readonly [number, number, number, number, 0 | 1 | 2];
@@ -99,26 +112,14 @@ const usedNames = ({
   types,
   services,
 }: Pick<FileContract, "types" | "services">): ReadonlySet<string> => {
-  const used = new Set<string>();
-
-  const visit = (type: TypeRef): void => {
-    if (type.kind === "Named") used.add(type.name);
-
-    if (type.kind === "Option" || type.kind === "List") visit(type.items[0]);
-  };
-
-  for (const { shape } of types) {
-    if (shape.kind === "Struct") for (const field of shape.fields) visit(field.type);
-
-    if (shape.kind === "Enum") {
-      for (const { fields } of shape.variants) for (const field of fields) visit(field.type);
-    }
-  }
+  const used = new Set(types.flatMap(namesIn));
 
   for (const method of services.flatMap((service) => service.methods)) {
-    visit(method.output);
+    const { sent, answered } = namesOf(method);
 
-    for (const param of method.params) visit(param.type);
+    for (const name of sent) used.add(name);
+
+    if (answered !== undefined) used.add(answered);
 
     for (const error of method.errors) used.add(error.name);
   }
@@ -149,14 +150,18 @@ const typeText = (type: TypeRef): string =>
       Named: ({ name }) => name,
       Option: ({ items: [item] }) => `${typeText(item)} | null`,
       List: ({ items: [item] }) => `ReadonlyArray<${typeText(item)}>`,
+      // Not `Record<string, T>`: a type alias may contain itself through an index signature only.
+      Map: ({ items: [item] }) => `{ readonly [key: string]: ${typeText(item)} }`,
+      Json: () => "$Json",
     }),
   );
 
-const addFields = (out: ModuleText, fields: ReadonlyArray<Field>): void => {
+/** `isSent`: a caller makes these, and may leave out an `Option`. */
+const addFields = (out: ModuleText, fields: ReadonlyArray<Field>, isSent: boolean): void => {
   for (const field of fields) {
     out.add(" readonly ");
     addKey(out, field.wire, field.span);
-    out.add(": ");
+    out.add(isSent && field.type.kind === "Option" ? "?: " : ": ");
     out.type(typeText(field.type), field.type_span);
     out.add(";");
   }
@@ -169,7 +174,7 @@ const addKey = (out: ModuleText, name: string, span: Span): void => {
   out.name(keyText(name), span);
 };
 
-const addType = (out: ModuleText, { name, span, shape }: TypeDecl): void => {
+const addType = (out: ModuleText, { name, span, shape }: TypeDecl, isSent: boolean): void => {
   switch (shape.kind) {
     case "Brand": {
       const inner = typeText(shape.inner);
@@ -184,6 +189,14 @@ const addType = (out: ModuleText, { name, span, shape }: TypeDecl): void => {
       return;
     }
 
+    case "Alias":
+      out.add("export type ");
+      out.name(name, span);
+      out.add(" = ");
+      out.type(typeText(shape.inner), shape.inner_span);
+      out.add(";\n");
+
+      return;
     case "Struct":
       if (shape.fields.length === 0) {
         // An interface without members would accept any value, a string included.
@@ -197,7 +210,7 @@ const addType = (out: ModuleText, { name, span, shape }: TypeDecl): void => {
       out.add("export interface ");
       out.name(name, span);
       out.add(" {");
-      addFields(out, shape.fields);
+      addFields(out, shape.fields, isSent);
       out.add(" }\n");
 
       return;
@@ -215,15 +228,21 @@ const addType = (out: ModuleText, { name, span, shape }: TypeDecl): void => {
           out.add(`{ readonly ${keyText(shape.tag)}: `);
           out.type(JSON.stringify(variant.wire), variant.span);
           out.add(";");
-          addFields(out, variant.fields);
+          addFields(out, variant.fields, isSent);
           out.add(" }");
         } else if (variant.fields.length === 0) {
           out.type(JSON.stringify(variant.wire), variant.span);
+        } else if (variant.bare) {
+          for (const { type, type_span } of variant.fields) out.type(typeText(type), type_span);
+        } else if (shape.untagged) {
+          out.add("{");
+          addFields(out, variant.fields, isSent);
+          out.add(" }");
         } else {
           out.add("{ readonly ");
           addKey(out, variant.wire, variant.span);
           out.add(": {");
-          addFields(out, variant.fields);
+          addFields(out, variant.fields, isSent);
           out.add(" } }");
         }
       }
@@ -270,6 +289,10 @@ const addMethod = (out: ModuleText, method: Method): void => {
   out.add("$TransportError>;\n");
 };
 
+/** Whether a declaration of the file holds any JSON. */
+const usesJson = ({ types, services }: Pick<FileContract, "types" | "services">): boolean =>
+  JSON.stringify([types, services]).includes('"kind":"Json"');
+
 /** The TypeScript a checker sees for one `.blood` file. */
 export const emitTypes = (contract: Contract, file: string, source: string): VirtualModule => {
   const { types, errors, services, siblings } = fileContract(contract, file);
@@ -278,6 +301,10 @@ export const emitTypes = (contract: Contract, file: string, source: string): Vir
   // Only what is used: `noUnusedLocals` also looks at a virtual module.
   if (types.some(({ shape }) => shape.kind === "Brand")) {
     out.add('import type * as $Brand from "effect/Brand";\n');
+  }
+
+  if (usesJson({ types, services })) {
+    out.add('import type { Json as $Json } from "effect/Schema";\n');
   }
 
   if (errors.length > 0) {
@@ -312,7 +339,9 @@ export const emitTypes = (contract: Contract, file: string, source: string): Vir
     if (services.length > 0) out.add(`export * from ${JSON.stringify(path)};\n`);
   }
 
-  for (const type of types) addType(out, type);
+  const sent = sentTypes(contract);
+
+  for (const type of types) addType(out, type, sent.has(type.name));
 
   for (const { name, status, message_key, span } of errors) {
     out.add("export interface ");
@@ -370,11 +399,3 @@ export const emitModule = (contract: Contract, file: string): string => {
 
   return `${lines.join("\n")}\n`;
 };
-
-/** Positions are of no use in a browser, and an absolute path has no place in a bundle. */
-const withoutSpans = <Item>(items: ReadonlyArray<Item>): ReadonlyArray<Item> =>
-  JSON.parse(
-    JSON.stringify(items, (key, value) =>
-      key === "span" || key.endsWith("_span") ? undefined : value,
-    ),
-  );

@@ -54,6 +54,7 @@ If `blood` is not on your PATH, set `BLOOD` to the path of the binary.
 | [`examples/broken-field`](examples/broken-field) | the renamed field |
 | [`extractor`](extractor) | the Blood library that reads Blood source and gives its contract as data |
 | [`cli`](cli) | the program around it that the mapper runs, with JSON in and out |
+| [`untagged`](untagged) | a Blood derive for enums whose variants have no name in the JSON |
 | [`mapper`](mapper) | the content mapper, the Effect client, and the plugins for Vite and Bun |
 
 ## Live in your editor
@@ -71,18 +72,51 @@ The settings for VS Code and Zed are in the repository. [docs/EDITOR-DEMO.md](do
 | --- | --- |
 | `u64`, `i64` | `bigint`, with every digit |
 | `u8` to `u32`, `i8` to `i32`, `f64` | `number`, checked at run time |
-| `Option<T>` | `T \| null` |
+| `Option<T>` | `T \| null`; in what a caller sends, the key may be left out: `note?: T \| null` |
+| `Map<str, T>` | `{ readonly [key: string]: T }` |
+| `std.json.Value`, or a `str` with `@std.Json(raw: true)` | `Schema.Json` of Effect: any JSON, and not `unknown` |
 | a `@std.Json(transparent: true)` struct | a branded type |
 | a `@std.Json(tag: "kind")` enum | a union on `kind` |
+| a `@derive(untagged.Union)` enum | a plain union: `{ min: number } \| string` |
+| two or more services in one file | one client for each, with shared types |
 | `fails { NotFound, Forbidden }` | typed errors for `Effect.catchTag` |
 
 What the mapper cannot type exactly is an error at its place in the `.blood` file. It never becomes `any` or `unknown`. [docs/DETAILS.md](docs/DETAILS.md) lists what is supported and what is refused.
+
+### Unions without a tag
+
+`std.Json` always writes the name of a variant, or a tag. For JSON without either, derive `untagged.Union` from the package in [`untagged`](untagged):
+
+```blood
+@derive(untagged.Union, Eq, Show)
+pub enum Filter {
+    Range { min: u32, max: u32, unit: Option<str> }
+    Everything
+    @untagged.Union(bare: true) Text { value: str }
+}
+```
+
+```ts
+type Filter =
+  | { readonly min: number; readonly max: number; readonly unit?: string | null }
+  | "Everything"
+  | string;
+```
+
+A `bare` variant is the value of its one field. Reading takes the first variant that fits, in the order of the source. So put the variant that asks for more first: after `Text`, which takes every string, `Everything` would never be read.
+
+```sh
+blood pkg add github:RockITFuel/blood-ts-mapper@v0.2.0 --path untagged --name untagged
+```
+
+Keep the name `untagged`: the mapper knows the derive by it.
 
 ## How it works
 
 1. The checker starts `mapper/src/server.ts` and sends it the text of a `.blood` file.
 2. The mapper gives the source of the package to the extractor. That is a native Blood program, built on the parser of the Blood compiler itself.
 3. The mapper answers with a virtual TypeScript module and a position in the `.blood` file for every name. Hover, go to definition and errors therefore point at the Blood source. Nothing is written to disk.
+   An edit runs the extractor for its own package only. The other packages of the project keep their contract, and an edit that changes no contract, such as a comment, leaves the other mapped files alone.
 4. In a build, the Vite or Bun plugin turns the same contract into a small Effect client that decodes every answer.
 
 ## Use it in a project
@@ -108,7 +142,7 @@ What the mapper cannot type exactly is an error at its place in the `.blood` fil
 The extractor is a Blood library of its own, `contract`. It needs no access: no files, no network.
 
 ```sh
-blood pkg add github:RockITFuel/blood-ts-mapper@v0.1.0 --path extractor --name contract
+blood pkg add github:RockITFuel/blood-ts-mapper@v0.2.0 --path extractor --name contract
 blood check
 ```
 
@@ -182,7 +216,7 @@ bun run test:blood   # blood check and blood test
 bun run typecheck
 ```
 
-85 TypeScript tests and 37 Blood tests pass on macOS (arm64) with Bun 1.4.2 and Blood 0.0.22. Linux and Windows are not tested. `workspace.blood` pins Blood 0.0.22. The Blood packages also pass `check` and `test` on 0.0.19, without the pin and with a new `package.lock`.
+118 TypeScript tests and 48 Blood tests pass on Linux (x64) with Bun 1.4.0 and Blood 0.0.22, which `workspace.blood` pins. Version 0.1.0 was tested on macOS (arm64); this version has not been run there yet. Windows is not tested.
 
 ## License
 

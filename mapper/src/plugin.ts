@@ -4,7 +4,8 @@ import type { BunPlugin } from "bun";
 import type { Plugin } from "vite";
 
 import { emitModule } from "./emit.ts";
-import { extractContract, packageFiles, packageRoot } from "./extract.ts";
+import { extractContract } from "./extract.ts";
+import { packageFiles, packageRoot } from "./sources.ts";
 
 /** The module for one `.blood` file. Any diagnostic of the package stops the build. */
 const load = (file: string) => {

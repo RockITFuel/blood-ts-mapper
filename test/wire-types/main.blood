@@ -40,6 +40,10 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             provide { paths.TwoSlashesApi.Fixed, paths.TwoSlashesApi.App } { run(paths.TwoSlashesApi.contract().endpoints)? }
         } else if args.contains("SiblingsApi") {
             provide { siblings.SiblingsApi.Fixed, siblings.SiblingsApi.App } { run(siblings.SiblingsApi.contract().endpoints)? }
+        } else if args.contains("CatalogApi") {
+            provide { shapes.CatalogApi.Echo, shapes.CatalogApi.App } { run(shapes.CatalogApi.contract().endpoints)? }
+        } else if args.contains("SearchApi") {
+            provide { shapes.SearchApi.Echo, shapes.SearchApi.App } { run(shapes.SearchApi.contract().endpoints)? }
         } else {
             provide { WireTypesApi.Echo, WireTypesApi.App } { run(WireTypesApi.contract().endpoints)? }
         }

@@ -10,7 +10,8 @@ import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 
 import { emitTypes } from "../mapper/src/emit.ts";
-import { EXTRACTOR, extractContract, packageFiles } from "../mapper/src/extract.ts";
+import { EXTRACTOR, extractContract } from "../mapper/src/extract.ts";
+import { packageFiles } from "../mapper/src/sources.ts";
 import { startEditor } from "../test/editor.ts";
 import { buildPrograms, ROOT } from "../test/programs.ts";
 import { API, CONSUMER, copyWorkspace, TYPES } from "../test/workspace-copy.ts";

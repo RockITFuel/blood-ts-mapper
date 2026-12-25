@@ -1,0 +1,90 @@
+/// Maps, any JSON, untagged unions, and keys a caller may leave out, in a file with two services.
+/// Both answer what they received.
+namespace wire_types.shapes
+
+/// Any JSON, kept as the text it was.
+@derive(std.Json, Eq, Show)
+@std.Json(transparent: true)
+pub struct RawJson { @std.Json(raw: true) pub text: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Part { pub name: str, pub weight: Option<u64> }
+
+/// Sent and answered.
+@derive(std.Json, Eq, Show)
+pub struct Product {
+    pub name: str,
+    pub note: Option<str>,
+    pub parts: Map<str, Part>,
+    pub stock: Map<str, Option<u64>>,
+    pub groups: Map<str, Map<str, Vec<u8>>>,
+    pub extra: RawJson,
+    pub settings: std.json.Value,
+    @std.Json(raw: true, rename: "in-line") pub inline: str,
+}
+
+/// Contains itself through a map.
+@derive(std.Json, Eq, Show)
+pub struct Folder { pub folders: Map<str, Folder> }
+
+@derive(std.Json, Eq, Show)
+@std.Json(tag: "kind")
+pub enum Change {
+    Renamed { to: str, reason: Option<str> }
+    Removed
+}
+
+/// Nothing in the JSON says which variant it is.
+@derive(untagged.Union, Eq, Show)
+pub enum Filter {
+    Range { min: u64, max: u64, @untagged.Union(rename: "unit name") unit: Option<str> }
+    Exact { value: u64 }
+    @untagged.Union(rename: "every one") All
+    @untagged.Union(bare: true) Text { text: str }
+    @untagged.Union(bare: true) AnyOf { filters: Vec<Filter> }
+    @untagged.Union(bare: true) Limit { limit: u64 }
+}
+
+/// Only answered: every key is there.
+@derive(std.Json, Eq, Show)
+pub struct Page { pub names: Vec<str>, pub next: Option<str> }
+
+@derive(std.Json, Eq, Show)
+pub struct Search { pub filter: Filter, pub fallback: Option<Filter>, pub named: Map<str, Filter> }
+
+@derive(http.Api)
+@http.api(prefix: "/catalog")
+pub service CatalogApi {
+    @http.post(path: "/product") fn product(input: Product) -> Product
+    @http.post(path: "/folder") fn folder(input: Folder) -> Folder
+    @http.post(path: "/changes") fn changes(input: Vec<Change>) -> Vec<Change>
+    @http.post(path: "/raw") fn raw(input: RawJson) -> RawJson
+    @http.post(path: "/value") fn value(input: std.json.Value) -> std.json.Value
+    @http.post(path: "/map") fn map(input: Map<str, u64>) -> Map<str, u64>
+}
+
+@derive(http.Api)
+@http.api(prefix: "/search")
+pub service SearchApi {
+    @http.post(path: "/filter") fn filter(input: Filter) -> Filter
+    @http.post(path: "/query") fn query(input: Search) -> Search
+    @http.get(path: "/page") fn page() -> Page
+    /// The same name as in the other service of this file.
+    @http.post(path: "/raw") fn raw(input: RawJson) -> RawJson
+}
+
+pub layer CatalogApi.Echo: CatalogApi {
+    fn product(input: Product) -> Product { input.clone() }
+    fn folder(input: Folder) -> Folder { input.clone() }
+    fn changes(input: Vec<Change>) -> Vec<Change> { input.clone() }
+    fn raw(input: RawJson) -> RawJson { input.clone() }
+    fn value(input: std.json.Value) -> std.json.Value { input.clone() }
+    fn map(input: Map<str, u64>) -> Map<str, u64> { input.clone() }
+}
+
+pub layer SearchApi.Echo: SearchApi {
+    fn filter(input: Filter) -> Filter { input.clone() }
+    fn query(input: Search) -> Search { input.clone() }
+    fn page() -> Page { Page { names: ["a"], next: .None } }
+    fn raw(input: RawJson) -> RawJson { input.clone() }
+}

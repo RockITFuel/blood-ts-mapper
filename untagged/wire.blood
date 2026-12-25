@@ -1,0 +1,52 @@
+/// What the derived code calls. `text` is one JSON value that has been validated whole.
+namespace untagged
+
+/// Fails unless `text` is the JSON string `name`.
+pub fn read_name(text: str, name: str) fails { std.json.Bad } {
+    if std.json.decode<str>(text)? != name { fail std.json.Bad { at: 0, expected: name.clone(), found: .Str } }
+}
+
+pub fn read_bare<T: std.Json>(text: str, depth: u64) -> T fails { std.json.Bad } {
+    let at: u64 = 0
+    std.Json.from_json_at<T>(text, mut at, depth)?
+}
+
+/// The value under `key`. As in `std.Json`, no key may be there twice. `may_miss` is for an `Option`:
+/// `std.Json.absent` does not fail for every other type, so for a `u8` it would make up a 0.
+pub fn read_member<T: std.Json>(text: str, depth: u64, key: str, may_miss: bool) -> T fails { std.json.Bad } {
+    let at: u64 = 0
+    let opening = std.json.lex(text, mut at)
+    if !(opening is .Open) { fail std.json.Bad { at: 0, expected: "an object", found: opening } }
+    let found: Option<T> = .None
+    loop {
+        let next = std.json.skip_ws(text, at)
+        if text.byte(next) == '}' { break }
+        if text.byte(next) == ',' { at = next + 1 }
+        let name = std.Json.from_json_at<str>(text, mut at, 0)?
+        let _ = std.json.lex(text, mut at)
+        if name != key {
+            std.json.skip_value_at(text, mut at, depth + 1)?
+            continue
+        }
+        if found.is_some() { fail std.json.Bad { at, field: .Some(name), expected: "a key that is there once", found: .Str } }
+        found = .Some(std.Json.from_json_at<T>(text, mut at, depth + 1)?)
+    }
+    if found.is_none() && !may_miss { fail std.json.Bad { at: 0, field: .Some(key.clone()), expected: "a value", found: .Missing } }
+    found ?? std.Json.absent<T>()?
+}
+
+pub fn no_variant<T>(name: str) -> T fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a variant of $name", found: .Other } }
+
+pub fn no_value<T>() -> T fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a value", found: .Missing } }
+
+pub fn write_name(mut out: [u8], mut at: u64, name: str) { std.json.put_str(mut out, mut at, name) }
+
+pub fn write_member<T: std.Json>(mut out: [u8], mut at: u64, mut is_first: bool, key: str, value: T) {
+    std.json.put(mut out, mut at, if is_first { "{" } else { "," })
+    is_first = false
+    std.json.put_str(mut out, mut at, key)
+    std.json.put(mut out, mut at, ":")
+    std.Json.to_json<T>(value, mut out, mut at)
+}
+
+pub fn write_end(mut out: [u8], mut at: u64) { std.json.put(mut out, mut at, "}") }

@@ -61,7 +61,8 @@ type Json =
   | boolean
   | null
   | ReadonlyArray<Json>
-  | { readonly [key: string]: Json };
+  /** A key with `undefined` is one the caller left out, and is not written. */
+  | { readonly [key: string]: Json | undefined };
 
 type Codec = Schema.Codec<unknown, Json>;
 
@@ -93,9 +94,17 @@ const wideInteger = (minimum: bigint, maximum: bigint) =>
  * A Blood `str` is UTF-8, which has no bytes for half a surrogate pair. Sent anyway, it would arrive
  * as U+FFFD, or stop `encodeURIComponent`.
  */
-const text = Schema.String.check(
-  Schema.makeFilter((value) => !/\p{Surrogate}/u.test(value) || "a lone surrogate is not text"),
-);
+const isText = (value: string): boolean => !/\p{Surrogate}/u.test(value);
+
+const NOT_TEXT = "a lone surrogate is not text";
+
+const text = Schema.String.check(Schema.makeFilter((value) => isText(value) || NOT_TEXT));
+
+/** The check is on the whole object: a check on the key would drop the keys that fail it. */
+const mapOf = (item: Codec): Codec =>
+  Schema.Record(Schema.String, item).check(
+    Schema.makeFilter((value) => Object.keys(value).every(isText) || NOT_TEXT),
+  );
 
 const SCALARS: Readonly<Record<ScalarName, Codec>> = {
   str: text,
@@ -133,8 +142,11 @@ const EmptyObject: Codec = AnyObject.pipe(
   ),
 );
 
-/** One schema per named type, made once and looked up lazily, so a type may contain itself. */
-const schemasOf = (types: ServiceContract["types"]) => {
+/**
+ * One schema per named type, made once and looked up lazily, so a type may contain itself. What is
+ * sent may leave out the key of an `Option`; Blood writes every key, so an answer without one is wrong.
+ */
+const schemasOf = (types: ServiceContract["types"], direction: "sent" | "answered") => {
   const made = new Map<string, Codec>();
 
   const named = (name: string): Codec => {
@@ -157,15 +169,27 @@ const schemasOf = (types: ServiceContract["types"]) => {
         return Schema.NullOr(refer(type.items[0]));
       case "List":
         return Schema.Array(refer(type.items[0]));
+      case "Map":
+        return mapOf(refer(type.items[0]));
+      case "Json":
+        return Schema.Json;
     }
   };
 
   const struct = (fields: ReadonlyArray<Pick<Field, "wire" | "type">>) =>
-    Object.fromEntries(fields.map(({ wire, type }) => [wire, refer(type)]));
+    Object.fromEntries(
+      fields.map(({ wire, type }) => [
+        wire,
+        direction === "sent" && type.kind === "Option"
+          ? Schema.optional(refer(type))
+          : refer(type),
+      ]),
+    );
 
   for (const { name, shape } of types) {
     switch (shape.kind) {
       case "Brand":
+      case "Alias":
         made.set(name, refer(shape.inner));
         break;
       case "Struct":
@@ -178,13 +202,19 @@ const schemasOf = (types: ServiceContract["types"]) => {
         made.set(
           name,
           Schema.Union(
-            shape.variants.map(({ wire, fields }) => {
+            shape.variants.map(({ wire, bare, fields }) => {
               if (shape.tag !== "") {
                 return Schema.Struct({ [shape.tag]: Schema.Literal(wire), ...struct(fields) });
               }
 
-              return fields.length === 0
-                ? Schema.Literal(wire)
+              const [first] = fields;
+
+              if (first === undefined) return Schema.Literal(wire);
+
+              if (bare) return refer(first.type);
+
+              return shape.untagged
+                ? Schema.Struct(struct(fields))
                 : Schema.Struct({ [wire]: Schema.Struct(struct(fields)) });
             }),
           ),
@@ -216,7 +246,9 @@ const writeJson = (value: Json): string => {
   if (Array.isArray(value)) return `[${value.map(writeJson).join(",")}]`;
 
   return `{${Object.entries(value)
-    .map(([key, item]) => `${JSON.stringify(key)}:${writeJson(item)}`)
+    .flatMap(([key, item]) =>
+      item === undefined ? [] : [`${JSON.stringify(key)}:${writeJson(item)}`],
+    )
     .join(",")}}`;
 };
 
@@ -301,20 +333,22 @@ const literalsAt = (
   return new Set(paths.map((other) => other.split("/")[at] ?? ""));
 };
 
+type SchemaOf = (type: TypeRef) => Codec;
+
 const callMethod = (
   contract: ServiceContract,
   method: ClientMethod,
-  schemaOf: (type: TypeRef) => Codec,
+  schemas: { readonly sent: SchemaOf; readonly answered: SchemaOf },
   options: ClientOptions,
 ) => {
   const params = method.params.map((param) => ({
     ...param,
-    encode: Schema.encodeUnknownEffect(schemaOf(param.type)),
+    encode: Schema.encodeUnknownEffect(schemas.sent(param.type)),
     literals: literalsAt(contract.paths, method.path, param.name),
   }));
 
   const decode =
-    method.output.kind === "Unit" ? undefined : Schema.decodeUnknownEffect(schemaOf(method.output));
+    method.output.kind === "Unit" ? undefined : Schema.decodeUnknownEffect(schemas.answered(method.output));
 
   const buildRequest = Effect.fn(function* (input: Input) {
     let path = method.path;
@@ -406,12 +440,15 @@ const callMethod = (
 
 /** One function per method of the service. The virtual module gives each its exact type. */
 export const makeClient = (contract: ServiceContract, options: ClientOptions) => {
-  const schemaOf = schemasOf(contract.types);
+  const schemas = {
+    sent: schemasOf(contract.types, "sent"),
+    answered: schemasOf(contract.types, "answered"),
+  };
 
   return Object.fromEntries(
     contract.methods.map((method) => [
       method.name,
-      callMethod(contract, method, schemaOf, options),
+      callMethod(contract, method, schemas, options),
     ]),
   );
 };

@@ -90,13 +90,14 @@ test "a type may contain itself through a list" {
 }
 
 test "types without a TypeScript mapping are refused by name" {
-    assert_refused(with_row("a: Map<str, u32>"), "2:17", "`Map`")
+    assert_refused(with_row("a: Map<u8, u32>"), "2:21", "`Map` needs `str` as its key")
+    assert_refused(with_row("a: Map<str, Set<str>>"), "2:26", "`Set`")
     assert_refused(with_row("a: Vec<Set<str>>"), "2:21", "`Set`")
     assert_refused(with_row("a: (u8, str)"), "2:17", "`(u8, str)`")
     assert_refused(with_row("a: [u8; 4]"), "2:17", "`[u8; 4]`")
     assert_refused(with_row("a: Vec<fn(u8) -> u8>"), "2:21", "`fn(u8) -> u8`")
     assert_refused(with_row("a: f32"), "2:17", "`f32`")
-    assert_refused(with_row("a: std.json.Value"), "2:17", "`std.json.Value`")
+    assert_refused(with_row("a: std.json.Number"), "2:17", "`std.json.Number`")
     assert_refused(with_row("a: http.Request"), "2:17", "`http.Request`")
     assert_refused(with_row("a: Option<Option<u8>>"), "2:17", "Option<Option<..>>")
     assert_refused("${with_row("a: Percent")}\ntype Percent = u64 where self <= 100", "2:17", "`Percent`")
@@ -106,7 +107,7 @@ test "types without a TypeScript mapping are refused by name" {
 }
 
 test "a refused field is left out, not widened" {
-    let contract = contract_of(with_row("a: Map<str, u32>, b: u8"))
+    let contract = contract_of(with_row("a: Set<u32>, b: u8"))
     let .Struct { fields } = contract.types[0].shape else { assert false; return }
     assert fields.len() == 1 && fields[0].name == "b"
 }
@@ -317,4 +318,57 @@ test "an operation with type parameters is refused" {
 test "one struct as an answer and an error is refused for what it is" {
     let text = with_operation("@http.get(path: \"/a\")\nfn a() -> Gone fails { Gone }").replace("struct Gone", "@derive(std.Json) struct Gone")
     assert_refused(text, "6:26", "`Gone` is both an error and a type")
+}
+
+/// The shape of the type `name`, beside a `Row` with the field `a: name`.
+priv fn shape_of(name: str, declaration: str) -> Shape fails { std.NotFound } {
+    let contract = contract_of("${with_row("a: $name")}\n$declaration")
+    if !contract.diagnostics.is_empty() { fail std.NotFound {} }
+    for t in contract.types { if t.name == name { return t.shape.clone() } }
+    fail std.NotFound {}
+}
+
+test "a map and any JSON have a kind of their own" {
+    let contract = contract_of(with_row("a: Map<str, Vec<std.json.Value>>, @std.Json(raw: true, rename: \"B\") b: str, @std.Json(raw: false) c: str"))
+    assert contract.diagnostics.is_empty()
+    let .Struct { fields } = contract.types[0].shape else { assert false; return }
+    assert fields[0].r#type.kind == .Map && fields[0].r#type.items[0].items[0].kind == .Json
+    assert fields[1].r#type.kind == .Json && fields[1].wire == "B"
+    assert fields[2].r#type.name == "str"
+    assert_refused(with_row("@std.Json(raw: true) a: u8"), "2:38", "`raw` is for a field of type `str`")
+    assert_refused(with_row("@std.Json(raw: RAW) a: str"), "2:24", "`raw` must be `true` or `false`")
+}
+
+test "a transparent struct over any JSON is another name for it" {
+    let shape = shape_of("Blob", "@derive(std.Json) @std.Json(transparent) struct Blob { @std.Json(raw) text: str }") catch { _ => { assert false; return } }
+    assert shape is .Alias { .. }
+    let query = with_operation("@http.get(path: \"/a\")\nfn a(p: Blob) -> Row")
+    assert_refused("$query\n@derive(std.Json, http.ParamValue) @std.Json(transparent) struct Blob { @std.Json(raw: true) text: str }", "4:9", "it can be any JSON")
+}
+
+test "an untagged enum says so, and which variants are bare" {
+    let shape = shape_of("Any", "@derive(untagged.Union) enum Any { Range { @untagged.Union(rename: \"low\") min: u8 }, @untagged.Union(bare: true) Text { value: str }, @untagged.Union(rename: \"no ne\") None }") catch { _ => { assert false; return } }
+    let .Enum { tag, untagged, variants } = shape else { assert false; return }
+    assert tag == "" && untagged && variants.len() == 3
+    assert !variants[0].bare && variants[0].fields[0].wire == "low"
+    assert variants[1].bare && variants[2].wire == "no ne"
+    let named = shape_of("Any", "@derive(std.Json) enum Any { Text { value: str } }") catch { _ => { assert false; return } }
+    assert named is .Enum { untagged: false, .. }
+}
+
+test "what an untagged enum cannot say is refused" {
+    let row = with_row("a: Any")
+    assert_refused("$row\n@derive(untagged.Union) enum Any { @untagged.Union(bare: true) Two { a: u8, b: u8 } }", "8:64", "exactly one field")
+    assert_refused("$row\n@derive(untagged.Union) enum Any { One { @std.Json(rename: \"x\") a: u8 } }", "8:52", "`@std.Json(rename)`")
+    assert_refused("$row\n@derive(std.Json) enum Any { @untagged.Union(bare: true) One { a: u8 } }", "8:46", "`@untagged.Union(bare)`")
+    assert_refused("$row\n@derive(untagged.Union) enum Any { One { a: Set<u8> } }", "8:45", "`Set`")
+    assert_refused("$row\n@derive(untagged.Union) struct Any { a: u8 }", "2:17", "`Any` has no `@derive(std.Json)`")
+}
+
+test "every service of a file is in the contract, each with its own methods" {
+    let second = "\n@derive(http.Api) @http.api(prefix: \"/b\") service Other { @http.get(path: \"/row\") fn row() -> Row\n@http.get(path: \"/n\") fn n() -> u8 }"
+    let contract = contract_of("${with_row("a: u8")}$second")
+    assert contract.diagnostics.is_empty() && contract.services.len() == 2 && contract.types.len() == 1
+    assert contract.services[0].name == "Api" && contract.services[0].methods.len() == 1
+    assert contract.services[1].methods[0].path == "/b/row" && contract.services[1].methods.len() == 2
 }
