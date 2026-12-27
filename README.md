@@ -1,5 +1,9 @@
 # blood-ts-mapper
 
+> [!WARNING]
+> **Experimental AI slop — not production software.**
+> This is an AI-generated experiment put online as-is in case anyone wants to waste some tokens exploring or building on it. Expect rough edges and no maintenance guarantees.
+
 Import a [Blood](https://github.com/anomalyco/blood) API contract straight into TypeScript. No codegen: rename a field in the `.blood` file, and the next typecheck fails in the client that still uses the old name.
 
 ![Live VS Code demo: renaming a field to user in contract.blood immediately breaks consumer.ts and autocompletes row.user without saving or codegen](docs/demo.gif)
