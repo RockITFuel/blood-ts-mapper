@@ -5,7 +5,7 @@ priv fn as_viewer(move req: http.TestReq) -> http.TestReq { req.header("X-Test-T
 priv fn as_manager(move req: http.TestReq) -> http.TestReq { as_viewer(move req).header("X-Test-Role", "manager") }
 
 test "a case is read by its own tenant only" {
-    provide { AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.App } {
+    provide { AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.Http.App } {
         let found = http.call_req(as_viewer(move http.TestReq.get("/api/alarm-cases/case-1")))
         assert found.status == 200
         assert found.json<AlarmCase>()? == demo_cases()[0]
@@ -15,7 +15,7 @@ test "a case is read by its own tenant only" {
 }
 
 test "only a manager assigns and archives" {
-    provide { AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.App } {
+    provide { AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.Http.App } {
         let input = AssignAlarmCase { assignee: "kim", at: Timestamp { epoch_ms: 5 } }
         let path = "/api/alarm-cases/case-1/assign"
         assert http.call_req(as_viewer(move http.TestReq.post(path)).json(input)).status == 403
@@ -29,7 +29,7 @@ test "only a manager assigns and archives" {
 }
 
 test "a tenant lists its own cases, by status" {
-    provide { AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.App } {
+    provide { AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.Http.App } {
         let all = http.call_req(as_viewer(move http.TestReq.get("/api/alarm-cases?tenant_id=tenant-a")))
         assert all.json<Vec<AlarmCase>>()?.len() == 1
         let resolved = http.call_req(as_viewer(move http.TestReq.get("/api/alarm-cases?tenant_id=tenant-a&status=Resolved")))
@@ -39,7 +39,7 @@ test "a tenant lists its own cases, by status" {
 }
 
 test "health answers without an identity" {
-    provide { AlarmCasesApi.Memory([]), AlarmCasesApi.App } {
+    provide { AlarmCasesApi.Memory([]), AlarmCasesApi.Http.App } {
         assert http.call_req(http.TestReq.get("/api/health")).json<HealthReport>()?.ready
     }
 }
@@ -56,7 +56,7 @@ test "std.Json writes a raw identifier without r#, a u64 as a number, and a tran
 
 /// A derived error answer holds a status and a title; `message_key` never reaches the wire.
 test "an error answer is problem+json without the fields of the error" {
-    provide { AlarmCasesApi.Memory([]), AlarmCasesApi.App } {
+    provide { AlarmCasesApi.Memory([]), AlarmCasesApi.Http.App } {
         let missing = http.call_req(as_viewer(move http.TestReq.get("/api/alarm-cases/nope")))
         assert missing.body_text()? == r#"{"title":"Not Found","status":404}"#
         assert missing.header("Content-Type") == .Some("application/problem+json")

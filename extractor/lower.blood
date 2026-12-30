@@ -304,10 +304,12 @@ priv fn Lowering.method(mut l: Lowering, namespace_name: str, prefix: str, op: O
 priv fn Lowering.service(mut l: Lowering, d: Declaration, operations: Vec<Operation>) -> Service {
     if d.generic || d.name.contains(".") { l.refuse("unsupported_type", "service `${d.name}` is not supported: it needs a plain name without type parameters", d.span) }
     let prefix = ""
-    if find_attr(d.attrs, "http.api") is .Some(a) {
+    let api_attr = find_attr(d.attrs, "http.Api")
+    if api_attr.is_none() { api_attr = find_attr(d.attrs, "http.api") }
+    if api_attr is .Some(a) {
         for arg in a.args {
             if arg.key == "prefix" { prefix = l.text_value(arg) ?? "" }
-            if arg.key != "prefix" && arg.key != "summary" { l.refuse("unsupported_attribute", "`@http.api(${arg.key})` is not supported in a contract", arg.span) }
+            if arg.key != "prefix" && arg.key != "summary" && arg.key != "description" { l.refuse("unsupported_attribute", "`@${a.name}(${arg.key})` is not supported in a contract", arg.span) }
         }
     }
     let methods: Vec<Method> = []

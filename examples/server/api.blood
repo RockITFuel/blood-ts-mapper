@@ -18,7 +18,7 @@ impl http.Status for Forbidden {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/api")
+@http.Api(prefix: "/api")
 pub service AlarmCasesApi {
     /// One case of the caller's tenant.
     @http.get(path: "/alarm-cases/{id}")

@@ -29,23 +29,23 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.contains("NoPrefixApi") {
-            provide { paths.NoPrefixApi.Fixed, paths.NoPrefixApi.App } { run(paths.NoPrefixApi.contract().endpoints)? }
+            provide { paths.NoPrefixApi.Fixed, paths.NoPrefixApi.Http.App } { run(paths.NoPrefixApi.Http.contract().endpoints)? }
         } else if args.contains("SlashPrefixApi") {
-            provide { paths.SlashPrefixApi.Fixed, paths.SlashPrefixApi.App } { run(paths.SlashPrefixApi.contract().endpoints)? }
+            provide { paths.SlashPrefixApi.Fixed, paths.SlashPrefixApi.Http.App } { run(paths.SlashPrefixApi.Http.contract().endpoints)? }
         } else if args.contains("PlainPrefixApi") {
-            provide { paths.PlainPrefixApi.Fixed, paths.PlainPrefixApi.App } { run(paths.PlainPrefixApi.contract().endpoints)? }
+            provide { paths.PlainPrefixApi.Fixed, paths.PlainPrefixApi.Http.App } { run(paths.PlainPrefixApi.Http.contract().endpoints)? }
         } else if args.contains("TrailingSlashApi") {
-            provide { paths.TrailingSlashApi.Fixed, paths.TrailingSlashApi.App } { run(paths.TrailingSlashApi.contract().endpoints)? }
+            provide { paths.TrailingSlashApi.Fixed, paths.TrailingSlashApi.Http.App } { run(paths.TrailingSlashApi.Http.contract().endpoints)? }
         } else if args.contains("TwoSlashesApi") {
-            provide { paths.TwoSlashesApi.Fixed, paths.TwoSlashesApi.App } { run(paths.TwoSlashesApi.contract().endpoints)? }
+            provide { paths.TwoSlashesApi.Fixed, paths.TwoSlashesApi.Http.App } { run(paths.TwoSlashesApi.Http.contract().endpoints)? }
         } else if args.contains("SiblingsApi") {
-            provide { siblings.SiblingsApi.Fixed, siblings.SiblingsApi.App } { run(siblings.SiblingsApi.contract().endpoints)? }
+            provide { siblings.SiblingsApi.Fixed, siblings.SiblingsApi.Http.App } { run(siblings.SiblingsApi.Http.contract().endpoints)? }
         } else if args.contains("CatalogApi") {
-            provide { shapes.CatalogApi.Echo, shapes.CatalogApi.App } { run(shapes.CatalogApi.contract().endpoints)? }
+            provide { shapes.CatalogApi.Echo, shapes.CatalogApi.Http.App } { run(shapes.CatalogApi.Http.contract().endpoints)? }
         } else if args.contains("SearchApi") {
-            provide { shapes.SearchApi.Echo, shapes.SearchApi.App } { run(shapes.SearchApi.contract().endpoints)? }
+            provide { shapes.SearchApi.Echo, shapes.SearchApi.Http.App } { run(shapes.SearchApi.Http.contract().endpoints)? }
         } else {
-            provide { WireTypesApi.Echo, WireTypesApi.App } { run(WireTypesApi.contract().endpoints)? }
+            provide { WireTypesApi.Echo, WireTypesApi.Http.App } { run(WireTypesApi.Http.contract().endpoints)? }
         }
     }
 }
