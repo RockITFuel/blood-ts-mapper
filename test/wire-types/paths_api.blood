@@ -11,21 +11,21 @@ pub service NoPrefixApi {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/")
+@http.Api(prefix: "/")
 pub service SlashPrefixApi {
     @http.get(path: "/") fn root() -> bool
     @http.get(path: "/items") fn items() -> bool
 }
 
 @derive(http.Api)
-@http.api(prefix: "/v1")
+@http.Api(prefix: "/v1")
 pub service PlainPrefixApi {
     @http.get(path: "/") fn root() -> bool
     @http.get(path: "/items/") fn items_slash() -> bool
 }
 
 @derive(http.Api)
-@http.api(prefix: "/v2/")
+@http.Api(prefix: "/v2/")
 pub service TrailingSlashApi {
     @http.get(path: "/") fn root() -> bool
     @http.get(path: "/items") fn items() -> bool
@@ -33,7 +33,7 @@ pub service TrailingSlashApi {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/v3//")
+@http.Api(prefix: "/v3//")
 pub service TwoSlashesApi {
     @http.get(path: "/") fn root() -> bool
     @http.get(path: "/items") fn items() -> bool

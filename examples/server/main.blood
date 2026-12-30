@@ -38,7 +38,7 @@ pub fn demo_cases() -> Vec<AlarmCase> {
 /// tests hold the extractor to it.
 pub fn contract_lines() -> str {
     let out = ""
-    for e in AlarmCasesApi.contract().endpoints {
+    for e in AlarmCasesApi.Http.contract().endpoints {
         out.push("${e.operation}|${e.method.name()}|${e.path}|${e.status}|${e.response_type}|${std.text.join(e.errors, ",")}\n")
     }
     out
@@ -47,7 +47,7 @@ pub fn contract_lines() -> str {
 /// Serves on a free loopback port and prints it, so a test never has to guess one. With the
 /// argument `contract` it prints the contract instead.
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.App } {
+    provide { std.sys.Host, AlarmCasesApi.Memory(demo_cases()), AlarmCasesApi.Http.App } {
         if std.os.args().contains("contract") {
             std.sys.Stdio.write_out(contract_lines())?
             return

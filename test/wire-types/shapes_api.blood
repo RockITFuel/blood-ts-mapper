@@ -53,7 +53,7 @@ pub struct Page { pub names: Vec<str>, pub next: Option<str> }
 pub struct Search { pub filter: Filter, pub fallback: Option<Filter>, pub named: Map<str, Filter> }
 
 @derive(http.Api)
-@http.api(prefix: "/catalog")
+@http.Api(prefix: "/catalog")
 pub service CatalogApi {
     @http.post(path: "/product") fn product(input: Product) -> Product
     @http.post(path: "/folder") fn folder(input: Folder) -> Folder
@@ -64,7 +64,7 @@ pub service CatalogApi {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/search")
+@http.Api(prefix: "/search")
 pub service SearchApi {
     @http.post(path: "/filter") fn filter(input: Filter) -> Filter
     @http.post(path: "/query") fn query(input: Search) -> Search

@@ -9,7 +9,7 @@ impl http.Status for Missing {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/api/")
+@http.Api(prefix: "/api/")
 pub service WireTypesApi {
     @http.post(path: "/numbers") fn numbers(input: Numbers) -> Numbers
     @http.put(path: "/containers") fn containers(input: Containers) -> Containers

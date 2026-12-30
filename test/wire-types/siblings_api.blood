@@ -9,7 +9,7 @@ pub struct Reached {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/siblings")
+@http.Api(prefix: "/siblings")
 pub service SiblingsApi {
     @http.get(path: "/cases/{id}") fn get_case(id: str) -> Reached
     @http.get(path: "/cases/latest") fn get_latest() -> Reached

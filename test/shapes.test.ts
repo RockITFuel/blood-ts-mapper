@@ -257,7 +257,7 @@ test("a type that is only answered has every key, until another service of the f
   const file = join(folder, "a.blood");
 
   const service = (name: string, method: string): string =>
-    `@derive(http.Api) @http.api(prefix: "/${name}") service ${name} { ${method} }\n`;
+    `@derive(http.Api) @http.Api(prefix: "/${name}") service ${name} { ${method} }\n`;
 
   const answered = `@derive(std.Json) struct Row { note: Option<str>, inner: Vec<Inner> }
 @derive(std.Json) struct Inner { note: Option<u8> }

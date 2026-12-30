@@ -366,7 +366,7 @@ test "what an untagged enum cannot say is refused" {
 }
 
 test "every service of a file is in the contract, each with its own methods" {
-    let second = "\n@derive(http.Api) @http.api(prefix: \"/b\") service Other { @http.get(path: \"/row\") fn row() -> Row\n@http.get(path: \"/n\") fn n() -> u8 }"
+    let second = "\n@derive(http.Api) @http.Api(prefix: \"/b\") service Other { @http.get(path: \"/row\") fn row() -> Row\n@http.get(path: \"/n\") fn n() -> u8 }"
     let contract = contract_of("${with_row("a: u8")}$second")
     assert contract.diagnostics.is_empty() && contract.services.len() == 2 && contract.types.len() == 1
     assert contract.services[0].name == "Api" && contract.services[0].methods.len() == 1

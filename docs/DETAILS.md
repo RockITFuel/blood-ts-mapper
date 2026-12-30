@@ -14,7 +14,7 @@ What the mapper reads, what it refuses, and why. The [README](../README.md) has 
 
 ## What Blood puts on the wire
 
-Checked against the servers in `examples/server` and `test/wire-types`, built with Blood 0.0.22:
+Checked against the servers in `examples/server` and `test/wire-types`, built with Blood 0.0.28:
 
 | Blood | JSON | TypeScript |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Checked against the servers in `examples/server` and `test/wire-types`, built wi
 - `JSON.parse` rounds a large `u64`. The client reads the digits through the source text that `JSON.parse` gives its reviver. A runtime without that feature gets a `TransportError`, because the decoder refuses an unsafe integer. That case is not tested.
 - A type that is both sent and answered has one TypeScript type, with the `Option` keys optional. The client still refuses an answer without such a key.
 - An integer past 2^53 inside any JSON is a `TransportError`: `Json` has no `bigint`, and the client does not round it silently. Give such a field a type of its own.
-- `std.Json` in Blood 0.0.22 has no untagged form and refuses the attribute, so `untagged.Union` is a deriver of its own in `untagged/`. It writes `impl std.Json`. Both sides take the first variant that fits, and skip a key it does not know: with `{ a: Option<str> }` first, every object fits. Variants that overlap and hold the enum again are each tried at every level, so keep those apart.
+- `std.Json` in Blood 0.0.28 has no untagged form and refuses the attribute, so `untagged.Union` is a deriver of its own in `untagged/`. It writes `impl std.Json`. Both sides take the first variant that fits, and skip a key it does not know: with `{ a: Option<str> }` first, every object fits. Variants that overlap and hold the enum again are each tried at every level, so keep those apart.
 - A `u64` sent as a JSON string is refused by Blood, so the client writes a bare number.
 - A derived error answer is `{"title":"Not Found","status":404}`. The fields of the error, `message_key` included, never reach the wire. The client tells errors apart by status alone and takes `messageKey` from the contract.
 - Neither the status nor the content type says who answered. The 404 of an unknown route is `text/plain`, but a path parameter that Blood cannot read also gets a 404 as `application/problem+json`: `/api/items/abc` answers `{"title":"Not Found","status":404,"detail":"expected u64"}`. In the pkg/http source of 0.0.19 its own problems always carry a `detail`, and an error from `fails` never does. The client takes a problem without `detail` as the domain error and everything else as `TransportError`. This rests on the source of that release, not on a documented promise. A proxy that writes its own problem without `detail` would still look like the handler.
