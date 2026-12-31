@@ -1,5 +1,7 @@
 # blood-ts-mapper
 
+[![BloodPkg](https://bloodpkg.org/badge/rockitfuel/blood-ts-mapper.svg)](https://bloodpkg.org/pkg/rockitfuel/blood-ts-mapper/)
+
 > [!WARNING]
 > **Experimental AI slop — not production software.**
 > This is an AI-generated experiment put online as-is in case anyone wants to waste some tokens exploring or building on it. Expect rough edges and no maintenance guarantees.
