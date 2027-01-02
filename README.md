@@ -40,7 +40,7 @@ This is an experiment, not a published package.
 
 ## Try it
 
-You need [Bun](https://bun.sh) and [Blood](https://github.com/anomalyco/blood) 0.0.28.
+You need [Bun](https://bun.sh) and [Blood](https://github.com/anomalyco/blood) 0.0.30.
 
 ```sh
 bun install
@@ -220,7 +220,7 @@ bun run test:blood   # blood check and blood test
 bun run typecheck
 ```
 
-118 TypeScript tests and 48 Blood tests pass on macOS (arm64) with Bun 1.4.2 and Blood 0.0.28, which `workspace.blood` pins. Windows is not tested.
+118 TypeScript tests and 48 Blood tests pass on macOS (arm64) with Bun 1.4.2 and Blood 0.0.30, which `workspace.blood` pins. Windows is not tested.
 
 ## License
 

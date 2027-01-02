@@ -9,7 +9,7 @@ priv enum Filter {
     @untagged.Union(bare: true) Many { values: Vec<Filter> }
 }
 
-@derive(untagged.Union, Eq, Show)
+@derive(untagged.Union, Copy, Eq, Show)
 priv enum Size { @untagged.Union(rename: "extra \"large\"") Large, Small, @untagged.Union(bare: true) Exact { cm: u64 } }
 
 @derive(std.Json, Eq, Show)
